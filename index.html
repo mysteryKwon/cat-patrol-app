@@ -187,6 +187,12 @@
   .cat-avatar.zoomable{cursor:zoom-in;}
   .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;cursor:zoom-out;}
   .lightbox img{max-width:min(92vw,520px);max-height:86vh;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6);background:#222;}
+  .seg.sm button{padding:6px 14px;}
+  .card.gone{background:var(--badge-ink-bg);}
+  .card.gone .cat-avatar{filter:grayscale(1);opacity:.85;}
+  .fam-box{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--badge-ink-bg);font-size:12.5px;line-height:1.7;}
+  .fam-box b{font-size:12px;}
+  .rainbow-box{margin-top:10px;padding:10px 12px;border-radius:8px;border:1px dashed var(--line-dark);font-size:12.5px;line-height:1.6;}
 </style>
 </head>
 <body>
@@ -196,6 +202,7 @@
     <p>운영진이 배포한 <b>Apps Script 웹 앱 URL</b>을 붙여넣으면, 이 브라우저에 저장되고 우리 동아리 시트와 연동됩니다. URL은 운영진에게 문의하거나 동아리 공지방을 확인하세요.</p>
     <input id="setupUrlInput" placeholder="https://script.google.com/macros/s/xxxx/exec" />
     <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-ghost" id="setupResetBtn" title="config.json(또는 앱에 심어둔) 기본 주소로 되돌립니다">기본 주소 사용</button>
       <button class="btn btn-moss" id="setupSaveBtn">연결하기</button>
     </div>
     <div class="setup-err" id="setupErr"></div>
@@ -242,9 +249,9 @@
 <script>
 /* ============================= VERSION ============================= */
 // 코드를 수정할 때마다 이 값을 올려주세요. 화면 상단/하단에 자동으로 표시됩니다.
-const APP_VERSION = 'v2.2';
-const APP_VERSION_DATE = '2026-10-15';
-const APP_VERSION_NOTE = '급식 현황(일·월별)·날짜별 자동 초기화, 일지 월/일 보기·수정삭제, 재고·공지 관리, 고양이 사진 표시 개선';
+const APP_VERSION = 'v2.4';
+const APP_VERSION_DATE = '2026-12-22';
+const APP_VERSION_NOTE = 'config.json 환경설정 지원(서버 주소·권한 기준·화면 문구·기본 테마)';
 
 /* ============================= THEME (다크모드 / 화이트모드) ============================= */
 function applyTheme(mode){
@@ -253,7 +260,7 @@ function applyTheme(mode){
   if(btn) btn.textContent = mode === 'dark' ? '🌙' : '☀️';
 }
 async function initTheme(){
-  const saved = await loadPersonal('theme-pref', 'dark');
+  const saved = await loadPersonal('theme-pref', CFG.defaultTheme);
   applyTheme(saved);
 }
 function wireThemeToggle(){
@@ -294,14 +301,19 @@ function wireInstallButton(){
 
 /* ============================= PERSONAL STORAGE (this browser only) ============================= */
 const HAS_STORAGE = typeof window.storage !== 'undefined';
+/* 실제 배포(Netlify·GitHub 등)에서는 브라우저의 localStorage 에, Claude 미리보기 환경에서는 window.storage 에 저장 */
 async function loadPersonal(key, fallback){
-  if(!HAS_STORAGE) return fallback;
-  try{ const r = await window.storage.get(key, false); return JSON.parse(r.value); }
-  catch(e){ return fallback; }
+  try{
+    if(HAS_STORAGE){ const r = await window.storage.get(key, false); return JSON.parse(r.value); }
+    const v = localStorage.getItem('catpatrol:'+key);
+    return v === null ? fallback : JSON.parse(v);
+  }catch(e){ return fallback; }
 }
 async function savePersonal(key, value){
-  if(!HAS_STORAGE) return;
-  try{ await window.storage.set(key, JSON.stringify(value), false); }catch(e){}
+  try{
+    if(HAS_STORAGE) await window.storage.set(key, JSON.stringify(value), false);
+    else localStorage.setItem('catpatrol:'+key, JSON.stringify(value));
+  }catch(e){}
 }
 
 /* ============================= GOOGLE SHEETS API LAYER ============================= */
@@ -340,12 +352,52 @@ function setSyncStatus(mode){
 }
 
 /* ============================= STATE ============================= */
-const state = { adminMode:false, tab:'spots', data:null, profile:{name:'', role:'일반'}, editingCatId:null, editPhoto:'', newPhoto:'', busy:false, feedView:null, logView:null, editLogId:null, editSupplyId:null, editNoticeId:null };
+const state = { adminMode:false, tab:'spots', data:null, profile:{name:'', role:'일반'}, editingCatId:null, editPhoto:'', newPhoto:'', busy:false, feedView:null, logView:null, editLogId:null, editSupplyId:null, editNoticeId:null, catView:'active', markDeadId:null };
 
 /* ============================= ROLE PERMISSIONS ============================= */
 // 권한 등급: 일반 < 구역담당자 < 운영자
 const ROLE_RANK = { '일반':0, '구역담당자':1, '운영자':2 };
 function roleAtLeast(role, min){ return (ROLE_RANK[role] ?? 0) >= (ROLE_RANK[min] ?? 0); }
+
+/* ============================= CONFIG (config.json 환경설정) =============================
+   index.html 과 같은 폴더의 config.json 을 시작할 때 읽어 환경을 정합니다.
+   파일이 없거나 값이 잘못돼도 앱은 아래 기본값(코드에 심어둔 값)으로 정상 동작합니다. */
+const CONFIG_DEFAULT = {
+  apiUrl: '',                       // 비어 있으면 코드의 DEFAULT_API_URL 사용
+  appTitle: '고양이 순찰일지',
+  appSubtitle: '',                  // 비어 있으면 화면의 기본 소개 문구 유지
+  defaultTheme: 'dark',             // 'dark' | 'light' (회원이 직접 바꾸면 그 선택이 우선)
+  permissions: {                    // 각 기능을 쓸 수 있는 최소 역할: 일반 / 구역담당자 / 운영자
+    spotDetail: '구역담당자',       // 급식소 상세위치·담당자 보기
+    spotRegister: '구역담당자',     // 새 급식소 등록
+    catManage: '구역담당자',        // 고양이 등록·수정·삭제·사망 처리·TNR 단계
+    recordEdit: '구역담당자',       // 일지·재고·공지 수정/삭제
+  },
+};
+let CFG = JSON.parse(JSON.stringify(CONFIG_DEFAULT));
+let CFG_LOADED = false;
+function can(key){ return roleAtLeast(state.profile.role, CFG.permissions[key]); }
+async function loadConfig(){
+  try{
+    const r = await fetch('config.json', { cache:'no-store' });
+    if(!r.ok) return false;
+    const j = await r.json();
+    if(!j || typeof j !== 'object') return false;
+    if(typeof j.apiUrl === 'string' && j.apiUrl.trim().startsWith('https://script.google.com/')) CFG.apiUrl = j.apiUrl.trim();
+    if(typeof j.appTitle === 'string' && j.appTitle.trim()) CFG.appTitle = j.appTitle.trim().slice(0,40);
+    if(typeof j.appSubtitle === 'string') CFG.appSubtitle = j.appSubtitle.trim().slice(0,200);
+    if(j.defaultTheme === 'dark' || j.defaultTheme === 'light') CFG.defaultTheme = j.defaultTheme;
+    if(j.permissions && typeof j.permissions === 'object'){
+      Object.keys(CFG.permissions).forEach(k=>{ if(Object.prototype.hasOwnProperty.call(ROLE_RANK, j.permissions[k])) CFG.permissions[k] = j.permissions[k]; });
+    }
+    return true;
+  }catch(e){ return false; }   // 파일 없음 / 로컬 파일로 열기 / JSON 오류 → 기본값 사용
+}
+function applyConfigText(){
+  const h = document.querySelector('h1.brand'); if(h) h.textContent = CFG.appTitle;
+  document.title = CFG.appTitle + ' — 길고양이 급식관리 프로그램';
+  if(CFG.appSubtitle){ const sub = document.querySelector('.brand-sub'); if(sub) sub.textContent = CFG.appSubtitle; }
+}
 
 /* ============================= UTIL ============================= */
 const $ = sel => document.querySelector(sel);
@@ -375,8 +427,9 @@ function renderStats(){
   const totalSpots = D.spots.length;
   const fidx = feedIndex(D), tday = todayYMD();
   const fedToday = D.spots.filter(s=>{ const r=feedRecOf(fidx, tday, s.id); return !!r && b(r.fed); }).length;
-  const totalCats = D.cats.length;
-  const tnrWaiting = D.cats.filter(c=>!(c.tnr===true||c.tnr==='TRUE')).length;
+  const livingCats = D.cats.filter(c=>String(c.status||'')!=='사망');
+  const totalCats = livingCats.length;
+  const tnrWaiting = livingCats.filter(c=>!(c.tnr===true||c.tnr==='TRUE')).length;
   const wrap = $('#statsStrip'); wrap.innerHTML = '';
   [['운영 급식소', totalSpots+' 곳'],['오늘 급식 완료', fedToday+' / '+totalSpots],['등록 고양이', totalCats+' 마리'],['TNR 대기', tnrWaiting+' 마리']]
     .forEach(([lbl,num])=> wrap.appendChild(el('div','stat', `<div class="num">${num}</div><div class="lbl">${lbl}</div>`)));
@@ -478,7 +531,7 @@ function photoSrc(v){
 function renderBanner(){
   const bn = document.getElementById('backendBanner'); if(!bn) return;
   const v = Number(state.data && state.data.meta && state.data.meta.version) || 0;
-  if(v >= 3){ bn.style.display='none'; bn.innerHTML=''; return; }
+  if(v >= 4){ bn.style.display='none'; bn.innerHTML=''; return; }
   bn.style.display='block';
   bn.innerHTML = '⚠️ <b>서버(Apps Script) 업데이트가 필요해요.</b> 새 Code.gs를 붙여넣고 <b>[배포] → [배포 관리] → 새 버전</b>으로 다시 배포해야 급식 기록·사진 표시가 정상 동작합니다. (설정 가이드 참고)';
 }
@@ -574,9 +627,9 @@ function renderSpots(j){
   const D = state.data;
   const idx = feedIndex(D), today = todayYMD();
   panelHead(j,'급식소 관리','오늘의 급식 상태는 날짜가 바뀌면 자동으로 새로 시작되고, 지난 기록은 아래 "급식 현황"에서 월·일별로 볼 수 있어요.');
-  j.appendChild(el('div','note', `🔒 급식소 위치·담당자 정보는 구역담당자 이상만 볼 수 있어요. 일반 회원 화면에는 노출되지 않습니다.`));
+  j.appendChild(el('div','note', `🔒 급식소 위치·담당자 정보는 ${esc(CFG.permissions.spotDetail)} 이상만 볼 수 있어요. 일반 회원 화면에는 노출되지 않습니다.`));
 
-  if(roleAtLeast(state.profile.role, '구역담당자')){
+  if(can('spotDetail')){
     const toggleRow = el('div','toggle-wrap');
     const tg = el('div','toggle'+(state.adminMode?' on':''));
     tg.onclick = ()=>{ state.adminMode=!state.adminMode; renderJournal(); };
@@ -587,7 +640,7 @@ function renderSpots(j){
   } else { state.adminMode = false; }
 
   const grid = el('div','grid grid-2');
-  const canSeeSpotDetail = roleAtLeast(state.profile.role, '구역담당자');
+  const canSeeSpotDetail = can('spotDetail');
   if(D.spots.length===0) grid.appendChild(el('div','empty','등록된 급식소가 없어요.'));
   D.spots.forEach(s=>{
     const rec = feedRecOf(idx, today, s.id);
@@ -632,7 +685,7 @@ function renderSpots(j){
   drawFeedHistory(hist);
 
   j.appendChild(el('div','divider'));
-  if(roleAtLeast(state.profile.role, '구역담당자')){
+  if(can('spotRegister')){
     const form = el('div','form');
     form.innerHTML = `
       <div class="form-title">➕ 새 급식소 등록</div>
@@ -651,7 +704,7 @@ function renderSpots(j){
         detail:$('#f-spot-detail').value||'상세 위치 미입력', food:'', water:'', clean:false, fedToday:false } });
     };
   } else {
-    j.appendChild(el('div','note', `➕ 새 급식소 등록은 구역담당자 이상만 할 수 있어요. 등록이 필요하면 구역담당자나 운영자에게 요청해주세요.`));
+    j.appendChild(el('div','note', `➕ 새 급식소 등록은 ${esc(CFG.permissions.spotRegister)} 이상만 할 수 있어요. 등록이 필요하면 구역담당자나 운영자에게 요청해주세요.`));
   }
 }
 
@@ -848,20 +901,100 @@ function tnrBoxHTML(c, canManage){
     </div>`;
 }
 
+/* ---------------- 고양이: 사망(무지개다리) · 가족관계 도우미 ---------------- */
+const isGone = c => String(c && c.status || '') === '사망';
+const hasId = v => v!==undefined && v!==null && String(v)!=='';
+const catById = (cats, id) => hasId(id) ? cats.find(x=>String(x.id)===String(id)) : null;
+const catLabel = x => esc(x.name) + (isGone(x) ? ' 🌈' : '');
+/* 자기 자신의 후손(새끼·손주…)은 부모 후보에서 제외 (가족관계가 꼬이는 것 방지) */
+function descendantsOf(cats, id){
+  const out = new Set(), q = [String(id)];
+  while(q.length){
+    const cur = q.pop();
+    cats.forEach(c=>{
+      if((String(c.motherId)===cur || String(c.fatherId)===cur) && !out.has(String(c.id))){ out.add(String(c.id)); q.push(String(c.id)); }
+    });
+  }
+  return out;
+}
+function parentSelect(prefix, kind, label, want, c, cats){
+  const self = c ? String(c.id) : null;
+  const bad = self!==null ? descendantsOf(cats, self) : new Set();
+  const cur = c ? (kind==='mother' ? c.motherId : c.fatherId) : '';
+  const opts = cats.filter(x=>{
+    const sid = String(x.id);
+    if(sid===self || bad.has(sid)) return false;
+    return x.sex===want || x.sex==='미상' || sid===String(cur);
+  });
+  return `<div class="field"><label>${label}</label><select id="${prefix}-${kind}">
+    <option value="">모름</option>
+    ${opts.map(x=>`<option value="${esc(x.id)}" ${String(cur)===String(x.id)?'selected':''}>${catLabel(x)}</option>`).join('')}
+  </select></div>`;
+}
+function familyFieldsHTML(prefix, c, cats){
+  return parentSelect(prefix,'mother','어미 (엄마 고양이)','암컷',c,cats) + parentSelect(prefix,'father','아빠 (아빠 고양이)','수컷',c,cats);
+}
+function readFamilyFields(prefix){
+  return { motherId: $(`#${prefix}-mother`).value || '', fatherId: $(`#${prefix}-father`).value || '' };
+}
+function familyBoxHTML(c, cats){
+  const m = catById(cats, c.motherId), f = catById(cats, c.fatherId);
+  const sibs = cats.filter(x=>{
+    if(String(x.id)===String(c.id)) return false;
+    return (hasId(c.motherId) && String(x.motherId)===String(c.motherId)) || (hasId(c.fatherId) && String(x.fatherId)===String(c.fatherId));
+  });
+  const kids = cats.filter(x=> String(x.motherId)===String(c.id) || String(x.fatherId)===String(c.id));
+  if(!m && !f && !sibs.length && !kids.length) return '';
+  const half = x => !(hasId(c.motherId) && hasId(c.fatherId) && String(x.motherId)===String(c.motherId) && String(x.fatherId)===String(c.fatherId));
+  const rows = [];
+  if(m) rows.push(`<div>👩 <b>어미</b> ${catLabel(m)}</div>`);
+  if(f) rows.push(`<div>👨 <b>아빠</b> ${catLabel(f)}</div>`);
+  if(sibs.length) rows.push(`<div>🤝 <b>형제자매</b> ${sibs.map(x=>catLabel(x)+(half(x)?'<span style="color:var(--ink-soft)">(반)</span>':'')).join(', ')}</div>`);
+  if(kids.length) rows.push(`<div>🍼 <b>새끼</b> ${kids.map(catLabel).join(', ')}</div>`);
+  return `<div class="fam-box"><div class="rowline" style="margin-top:0"><b>👪 가족관계</b></div>${rows.join('')}</div>`;
+}
+
 function renderCats(j){
   const D = state.data;
-  const canManage = roleAtLeast(state.profile.role, '구역담당자');
+  const canManage = can('catManage');
   panelHead(j,'고양이 프로필','사진·연령·성별, TNR(귀 컷팅) 여부와 TNR 일정, 자주 출몰하는 급식소를 관리합니다.');
 
-  const untnr = D.cats.filter(c=>!b(c.tnr));
-  if(untnr.length) j.appendChild(el('div','note', `TNR가 필요한 고양이 ${untnr.length}마리: ${untnr.map(c=>esc(c.name)).join(', ')}`));
+  const living = D.cats.filter(c=>!isGone(c));
+  const gone = D.cats.filter(isGone).sort((a,b2)=> String(toYMD(b2.deathDate)).localeCompare(String(toYMD(a.deathDate))));
+  const view = state.catView === 'memorial' ? 'memorial' : 'active';
+  const seg = el('div','seg sm', `
+    <button data-act="catview" data-v="active" class="${view==='active'?'on':''}">🐈 함께하는 아이들 ${living.length}</button>
+    <button data-act="catview" data-v="memorial" class="${view==='memorial'?'on':''}">🌈 무지개다리 ${gone.length}</button>`);
+  seg.addEventListener('click', e=>{
+    const t = e.target.closest('[data-act=catview]'); if(!t) return;
+    state.catView = t.dataset.v; state.editingCatId = null; state.markDeadId = null; renderJournal();
+  });
+  j.appendChild(seg);
+
+  const untnr = living.filter(c=>!b(c.tnr));
+  if(view==='active' && untnr.length) j.appendChild(el('div','note', `TNR가 필요한 고양이 ${untnr.length}마리: ${untnr.map(c=>esc(c.name)).join(', ')}`));
+  if(view==='memorial') j.appendChild(el('div','note', '🌈 먼저 떠난 아이들을 기억하는 공간이에요. 통계(등록 고양이·TNR 대기)에는 포함되지 않습니다.'));
 
   const grid = el('div','grid grid-2');
-  D.cats.forEach(c=>{
-    const tnr = b(c.tnr);
-    const card = el('div','card');
+  const shown = view==='memorial' ? gone : living;
+  if(shown.length===0) grid.appendChild(el('div','empty', view==='memorial' ? '무지개다리를 건넌 아이가 없어요.' : '등록된 고양이가 없어요.'));
+  shown.forEach(c=>{
+    const tnr = b(c.tnr), dead = isGone(c);
+    const card = el('div','card'+(dead?' gone':''));
 
-    if(state.editingCatId === c.id){
+    if(state.markDeadId === c.id){
+      card.innerHTML = `
+        <div class="form-title">🌈 ${esc(c.name)} 사망 처리</div>
+        <div class="note" style="margin-bottom:10px">사망 처리하면 '함께하는 아이들'에서 빠져 <b>무지개다리</b> 목록으로 옮겨져요. 정보는 지워지지 않고, 언제든 되돌릴 수 있어요.</div>
+        <div class="fgrid">
+          <div class="field"><label>사망(발견)일</label><input type="date" id="d-cat-date" value="${todayYMD()}" max="${todayYMD()}"/></div>
+        </div>
+        <div class="field" style="margin-top:10px"><label>사유·메모 (선택)</label><textarea id="d-cat-note" placeholder="예: 로드킬, 질병, 노령, 발견 장소 등"></textarea></div>
+        <div class="form-actions">
+          <button class="btn btn-ghost" data-role="cancel-dead">취소</button>
+          <button class="btn btn-coral" data-role="save-dead" data-id="${c.id}">🌈 사망 처리</button>
+        </div>`;
+    } else if(state.editingCatId === c.id){
       card.innerHTML = `
         <div class="form-title">✏️ ${esc(c.name)} 정보 수정</div>
         <div class="field"><label>사진</label>
@@ -886,7 +1019,10 @@ function renderCats(j){
             <option value="0" ${!tnr?'selected':''}>아니오</option><option value="1" ${tnr?'selected':''}>예</option>
           </select></div>
           ${tnrFieldsHTML('e', c, D.hospitals)}
+          ${familyFieldsHTML('e', c, D.cats)}
+          ${dead ? `<div class="field"><label>사망(발견)일</label><input type="date" id="e-cat-ddate" value="${esc(toYMD(c.deathDate))}"/></div>` : ''}
         </div>
+        ${dead ? `<div class="field" style="margin-top:10px"><label>사유·메모</label><textarea id="e-cat-dnote">${esc(c.deathNote)}</textarea></div>` : ''}
         <div class="field" style="margin-top:10px"><label>특이사항</label><textarea id="e-cat-note">${esc(c.note)}</textarea></div>
         <div class="form-actions">
           <button class="btn btn-ghost" data-role="cancel-edit" data-id="${c.id}">취소</button>
@@ -899,16 +1035,19 @@ function renderCats(j){
         <div style="display:flex;gap:12px;align-items:flex-start">
           ${avatarHTML(c.photo, c.name)}
           <div style="flex:1;min-width:0">
-            <div class="rowline" style="margin-top:0"><h4>${esc(c.name)}</h4>${tnr?'<span class="badge badge-moss">TNR 완료 ✂️</span>':'<span class="badge badge-coral">TNR 필요</span>'}</div>
+            <div class="rowline" style="margin-top:0"><h4>${esc(c.name)}</h4>${dead?'<span class="badge badge-ink">🌈 무지개다리</span>':tnr?'<span class="badge badge-moss">TNR 완료 ✂️</span>':'<span class="badge badge-coral">TNR 필요</span>'}</div>
             <div class="rowline"><span>${esc(c.age)} · ${esc(c.sex)}</span></div>
             <div class="rowline"><span>📍 ${esc(c.spot)}</span></div>
           </div>
         </div>
         <p style="font-size:12.5px;color:var(--ink-soft);margin:10px 0 0;line-height:1.5">${esc(c.note)}</p>
-        ${tnrBoxHTML(c, canManage)}
+        ${dead ? `<div class="rainbow-box">🌈 <b>${esc(toYMD(c.deathDate) || '날짜 미상')}</b> 무지개다리를 건넜어요${c.deathNote?`<br>${esc(c.deathNote)}`:''}</div>` : tnrBoxHTML(c, canManage)}
+        ${familyBoxHTML(c, D.cats)}
         ${canManage ? `
-        <div style="margin-top:10px;display:flex;gap:6px">
+        <div class="item-actions" style="margin-top:10px">
           <button class="btn btn-ghost" data-role="edit-cat" data-id="${c.id}">✏️ 수정</button>
+          ${dead ? `<button class="btn btn-ghost" data-role="restore-cat" data-id="${c.id}">↩︎ 되돌리기</button>`
+                 : `<button class="btn btn-ghost" data-role="mark-dead" data-id="${c.id}">🌈 사망 처리</button>`}
           <button class="btn btn-coral" data-role="delete-cat" data-id="${c.id}">🗑 삭제</button>
         </div>` : ''}
       `;
@@ -925,12 +1064,29 @@ function renderCats(j){
       state.editPhoto = photoSrc(cat?.photo) ? String(cat.photo).trim() : '';
       renderJournal();
     }
+    else if(role==='mark-dead'){ state.markDeadId = Number(id); state.editingCatId = null; renderJournal(); }
+    else if(role==='cancel-dead'){ state.markDeadId = null; renderJournal(); }
+    else if(role==='save-dead'){
+      const d = $('#d-cat-date').value;
+      state.markDeadId = null;
+      mutate({ action:'update', sheet:'Cats', id, fields:{ status:'사망', deathDate:/^\d{4}-\d{2}-\d{2}$/.test(d)?d:todayYMD(), deathNote:$('#d-cat-note').value.trim() } });
+    }
+    else if(role==='restore-cat'){
+      const cat = D.cats.find(x=>String(x.id)===id);
+      if(confirm(`'${cat?.name || '이 고양이'}'를 다시 '함께하는 아이들'로 되돌릴까요?`)){
+        state.catView = 'active';
+        mutate({ action:'update', sheet:'Cats', id, fields:{ status:'', deathDate:'', deathNote:'' } });
+      }
+    }
     else if(role==='cancel-edit'){ state.editingCatId = null; state.editPhoto = ''; renderJournal(); }
     else if(role==='clear-edit-photo'){ state.editPhoto = ''; setPhotoPreview('e-photo-preview', ''); const f=$('#e-cat-photo'); if(f) f.value=''; }
     else if(role==='save-edit'){
       const photo = state.editPhoto || '';
+      const wasGone = isGone(D.cats.find(x=>String(x.id)===id));
       state.editingCatId = null; state.editPhoto = '';
       mutate({ action:'update', sheet:'Cats', id, fields:{
+        ...(wasGone ? { deathDate: $('#e-cat-ddate').value || '', deathNote: $('#e-cat-dnote').value.trim() } : {}),
+        ...readFamilyFields('e'),
         name: $('#e-cat-name').value.trim() || '이름 없음',
         age: $('#e-cat-age').value || '추정 불가',
         sex: $('#e-cat-sex').value,
@@ -950,7 +1106,7 @@ function renderCats(j){
     }
     else if(role==='delete-cat'){
       const cat = D.cats.find(x=>String(x.id)===id);
-      if(confirm(`정말 '${cat?.name || '이 고양이'}' 프로필을 삭제할까요? 되돌릴 수 없어요.`)){
+      if(confirm(`정말 '${cat?.name || '이 고양이'}' 프로필을 삭제할까요? 되돌릴 수 없어요.\n(돌아가신 경우에는 삭제 대신 '🌈 사망 처리'를 쓰면 기록이 남아요.)`)){
         mutate({ action:'delete', sheet:'Cats', id });
       }
     }
@@ -977,6 +1133,7 @@ function renderCats(j){
         <div class="field"><label>주 출몰 급식소</label><select id="f-cat-spot">${D.spots.map(s=>`<option>${esc(s.name)}</option>`).join('')}</select></div>
         <div class="field"><label>TNR(귀 컷팅) 완료</label><select id="f-cat-tnr"><option value="0">아니오</option><option value="1">예</option></select></div>
         ${tnrFieldsHTML('f', null, D.hospitals)}
+        ${familyFieldsHTML('f', null, D.cats)}
       </div>
       <div class="field" style="margin-top:10px"><label>특이사항</label><textarea id="f-cat-note" placeholder="외형 특징, 성격, 건강 상태 등"></textarea></div>
       <div class="form-actions"><button class="btn btn-moss" id="f-cat-submit">프로필 등록</button></div>
@@ -993,10 +1150,11 @@ function renderCats(j){
         spot:$('#f-cat-spot').value, note:$('#f-cat-note').value||'특이사항 없음',
         photo,
         ...readTnrFields('f', '#f-cat-tnr'),
+        ...readFamilyFields('f'),
       }});
     };
   } else {
-    j.appendChild(el('div','note', `➕ 새 고양이 등록, 정보·TNR 일정 수정·삭제는 구역담당자 이상만 할 수 있어요. 필요하면 구역담당자나 운영자에게 요청해주세요.`));
+    j.appendChild(el('div','note', `➕ 새 고양이 등록, 정보·TNR 일정 수정·삭제는 ${esc(CFG.permissions.catManage)} 이상만 할 수 있어요. 필요하면 구역담당자나 운영자에게 요청해주세요.`));
   }
 
   /* 기존 TNR 탭에 있던 연계 동물병원 안내를 여기로 옮김 */
@@ -1047,7 +1205,7 @@ function logItemHTML(e, canEdit, D){
 }
 function renderLogs(j){
   const D = state.data, lv = getLogView(), today = todayYMD();
-  const canEdit = roleAtLeast(state.profile.role, '구역담당자');
+  const canEdit = can('recordEdit');
   panelHead(j,'활동·건강일지','매일의 급식 기록과 건강 특이사항을 남겨 다음 담당자와 공유합니다. 월별·일별로 나눠 볼 수 있어요.');
 
   const entries = D.logs.map(l=>({ l, ...logParts(l.date) }));
@@ -1157,7 +1315,7 @@ function renderLogs(j){
 function noticeDateText(v){ return toYMD(v) || (v ? String(v) : '-'); }
 function renderCommunity(j){
   const D = state.data;
-  const canEdit = roleAtLeast(state.profile.role, '구역담당자');
+  const canEdit = can('recordEdit');
   panelHead(j,'커뮤니티 · 알림','물품 재고, 공지사항, 주민 피드백을 한 곳에서 관리합니다.');
 
   /* ---- 재고 ---- */
@@ -1220,7 +1378,7 @@ function renderCommunity(j){
       mutate({ action:'append', sheet:'Supplies', row:{ name, qty:Math.max(0,Number($('#f-sup-qty').value)||0), max:Math.max(1,Number($('#f-sup-max').value)||1) } });
     };
   } else {
-    j.appendChild(el('div','note','📦 재고 입력·수정은 구역담당자 이상만 할 수 있어요.'));
+    j.appendChild(el('div','note',`📦 재고 입력·수정은 ${esc(CFG.permissions.recordEdit)} 이상만 할 수 있어요.`));
   }
 
   /* ---- 공지 ---- */
@@ -1335,6 +1493,7 @@ async function trySaveUrl(){
     const data = await apiGet();
     state.data = data;
     await savePersonal('sheets-api-url', url);
+    await savePersonal('sheets-api-url-manual', true);   // 직접 입력한 주소는 config.json 보다 우선
     errBox.style.display = 'none';
     startMainApp();
   }catch(e){
@@ -1353,32 +1512,42 @@ function startMainApp(){
   wireGlobals();
   const vTxt = `${APP_VERSION} · ${APP_VERSION_DATE}`;
   $('#versionTag').textContent = vTxt;
-  $('#versionTagFooter').textContent = `${APP_VERSION} (${APP_VERSION_NOTE})`;
+  $('#versionTagFooter').textContent = `${APP_VERSION} (${APP_VERSION_NOTE})` + (CFG_LOADED ? ' · config.json 적용됨' : '');
   renderTabs();
   renderJournal();
 }
 
 async function init(){
+  CFG_LOADED = await loadConfig();
+  applyConfigText();
   await initTheme();
   state.profile = await loadPersonal('member-profile', {name:'', role:'일반'});
   // 이전 버전 역할 이름 마이그레이션 (일반회원→일반, 구역담당→구역담당자, 운영진→운영자)
   const ROLE_MIGRATE = { '일반회원':'일반', '구역담당':'구역담당자', '운영진':'운영자' };
   if(ROLE_MIGRATE[state.profile.role]) state.profile.role = ROLE_MIGRATE[state.profile.role];
   const savedUrl = await loadPersonal('sheets-api-url', '');
-  // 우선순위: 1) 이 브라우저에 저장된 URL  2) 코드에 심어둔 DEFAULT_API_URL (자동 연결)
-  const candidateUrl = savedUrl || DEFAULT_API_URL;
-  if(candidateUrl){
-    API_URL = candidateUrl;
+  const manual = await loadPersonal('sheets-api-url-manual', false) === true;
+  // 우선순위: 1) 직접 입력해 저장한 주소  2) config.json 의 apiUrl  3) 코드에 심어둔 DEFAULT_API_URL
+  const tries = [];
+  if(manual && savedUrl) tries.push(savedUrl);
+  if(CFG.apiUrl) tries.push(CFG.apiUrl);
+  if(DEFAULT_API_URL) tries.push(DEFAULT_API_URL);
+  for(const url of tries.filter((u,i,a)=>a.indexOf(u)===i)){
+    API_URL = url;
     try{
       state.data = await apiGet();
-      if(!savedUrl) await savePersonal('sheets-api-url', candidateUrl); // 최초 자동연결 시 저장해 다음부터 더 빠르게
       startMainApp();
       return;
-    }catch(e){ /* fall through to setup screen */ }
+    }catch(e){ /* 다음 후보 주소로 */ }
   }
   showSetupScreen(false);
 }
 $('#setupSaveBtn').addEventListener('click', trySaveUrl);
+$('#setupResetBtn').addEventListener('click', async ()=>{
+  await savePersonal('sheets-api-url', '');
+  await savePersonal('sheets-api-url-manual', false);
+  location.reload();
+});
 init();
 </script>
 </body>
