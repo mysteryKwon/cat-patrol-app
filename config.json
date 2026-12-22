@@ -1,6 +1,6 @@
 {
   "configVersion": 1,
-  "apiUrl": "https://script.google.com/macros/s/AKfycbzZ2FNoANPdVi_jBTOkumdV4xB5TUbyTRGpfBwozf7TtoX3_W63Bnf5kCCaGDyR4Uls/exec",
+  "apiUrl": "https://script.google.com/macros/s/AKfycbw_mPtzIUYZmcks7OC276jpsMoD68uRoW8efC7r5iewg5dLONYqIcvNo955ZveqX8U/exec",
   "appTitle": "고양이 순찰일지",
   "appSubtitle": "",
   "defaultTheme": "dark",
@@ -8,6 +8,7 @@
     "spotDetail": "구역담당자",
     "spotRegister": "구역담당자",
     "catManage": "구역담당자",
-    "recordEdit": "구역담당자"
+    "recordEdit": "구역담당자",
+    "managerRegistry": "운영자"
   }
 }
