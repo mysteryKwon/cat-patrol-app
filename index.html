@@ -261,9 +261,9 @@
 <script>
 /* ============================= VERSION ============================= */
 // 코드를 수정할 때마다 이 값을 올려주세요. 화면 상단/하단에 자동으로 표시됩니다.
-const APP_VERSION = 'v2.7';
+const APP_VERSION = 'v2.7.1';
 const APP_VERSION_DATE = '2026-12-22';
-const APP_VERSION_NOTE = '운영자가 담당 구역·이름 명단 등록 → 구역담당자·운영자는 명단에서 이름 선택, 역할·이름 위치 교환';
+const APP_VERSION_NOTE = '고양이 메뉴 표기를 무지개다리로 변경, 저장 실패 시 원인 안내 강화';
 
 /* ============================= THEME (다크모드 / 화이트모드) ============================= */
 function applyTheme(mode){
@@ -388,7 +388,7 @@ const CONFIG_DEFAULT = {
   permissions: {                    // 각 기능을 쓸 수 있는 최소 역할: 일반 / 구역담당자 / 운영자
     spotDetail: '구역담당자',       // 급식소 상세위치·담당자 보기
     spotRegister: '구역담당자',     // 새 급식소 등록
-    catManage: '구역담당자',        // 고양이 등록·수정·삭제·사망 처리·TNR 단계
+    catManage: '구역담당자',        // 고양이 등록·수정·삭제·무지개다리 처리·TNR 단계
     recordEdit: '구역담당자',       // 일지·재고·공지 수정/삭제
     managerRegistry: '운영자',      // 구역담당자·운영자 명단 등록/수정/삭제
   },
@@ -425,7 +425,27 @@ function todayShort(){ const d=new Date(); return (d.getMonth()+1+'').padStart(2
 function todayStr(){ const d=new Date(); return d.toLocaleDateString('ko-KR', {year:'numeric', month:'long', day:'numeric', weekday:'long'}); }
 function whoAmI(){ return state.profile.name?.trim() || '익명'; }
 
+async function explainSaveError(e, payload){
+  const msg = String(e && e.message || e);
+  if(!/fetch|network|load failed|networkerror/i.test(msg)) return '저장에 실패했어요.\n' + msg;
+  let readOk = false;
+  try{ await apiGet(); readOk = true; }catch(x){}
+  const v = state.data && state.data.meta && Number(state.data.meta.version) || 0;
+  let t = '저장에 실패했어요. (' + msg + ')\n\n';
+  if(!readOk){
+    t += '서버에 아예 연결되지 않았어요.\n① 인터넷(와이파이·데이터)을 확인하세요.\n② Apps Script 배포의 [액세스 권한]이 "모든 사용자"인지 확인하세요.\n③ 연결 주소가 맞는지 확인하세요.';
+  }else{
+    t += '데이터 읽기는 되는데 저장 요청만 막혔어요. 서버(Code.gs)가 최신이 아닌 경우가 가장 흔해요.\n';
+    if(v && v < 7) t += '→ 지금 연결된 서버는 v' + v + ' 입니다(명단 기능은 v7 필요).\n';
+    t += 'Apps Script에서 새 Code.gs 저장 → [배포] → [배포 관리] → 연필 → 버전 "새 버전" → 배포 를 해 주세요. 그 후 앱을 두 번 새로고침하면 됩니다.';
+  }
+  return t;
+}
 async function mutate(payload){
+  if(payload && payload.sheet === 'Managers' && state.data && state.data.meta && Number(state.data.meta.version) < 7){
+    alert('연결된 서버(Code.gs)가 아직 예전 버전(v' + state.data.meta.version + ')이라 명단을 저장할 수 없어요.\nApps Script에서 새 Code.gs 저장 → [배포 관리] → 새 버전으로 배포한 뒤, 앱을 두 번 새로고침해 주세요.');
+    return;
+  }
   if(state.busy){ renderJournal(); return; }   // 저장 중에는 중복 요청 방지
   state.busy = true;
   setSyncStatus('busy');
@@ -435,7 +455,7 @@ async function mutate(payload){
   }catch(e){
     console.error(e);
     setSyncStatus('err');
-    alert('저장에 실패했어요. 연결 상태를 확인해주세요.\n' + e.message);
+    alert(await explainSaveError(e, payload));
   }finally{ state.busy = false; }
   renderJournal();
 }
@@ -1084,15 +1104,15 @@ function renderCats(j){
 
     if(state.markDeadId === c.id){
       card.innerHTML = `
-        <div class="form-title">🌈 ${esc(c.name)} 사망 처리</div>
-        <div class="note" style="margin-bottom:10px">사망 처리하면 '함께하는 아이들'에서 빠져 <b>무지개다리</b> 목록으로 옮겨져요. 정보는 지워지지 않고, 언제든 되돌릴 수 있어요.</div>
+        <div class="form-title">🌈 ${esc(c.name)} 무지개다리</div>
+        <div class="note" style="margin-bottom:10px">무지개다리로 보내면 '함께하는 아이들'에서 빠져 <b>무지개다리</b> 목록으로 옮겨져요. 정보는 지워지지 않고, 언제든 되돌릴 수 있어요.</div>
         <div class="fgrid">
-          <div class="field"><label>사망(발견)일</label><input type="date" id="d-cat-date" value="${todayYMD()}" max="${todayYMD()}"/></div>
+          <div class="field"><label>무지개다리 건넌 날(발견일)</label><input type="date" id="d-cat-date" value="${todayYMD()}" max="${todayYMD()}"/></div>
         </div>
         <div class="field" style="margin-top:10px"><label>사유·메모 (선택)</label><textarea id="d-cat-note" placeholder="예: 로드킬, 질병, 노령, 발견 장소 등"></textarea></div>
         <div class="form-actions">
           <button class="btn btn-ghost" data-role="cancel-dead">취소</button>
-          <button class="btn btn-coral" data-role="save-dead" data-id="${c.id}">🌈 사망 처리</button>
+          <button class="btn btn-coral" data-role="save-dead" data-id="${c.id}">🌈 무지개다리</button>
         </div>`;
     } else if(state.editingCatId === c.id){
       card.innerHTML = `
@@ -1120,7 +1140,7 @@ function renderCats(j){
           </select></div>
           ${tnrFieldsHTML('e', c, D.hospitals)}
           ${familyFieldsHTML('e', c, D.cats)}
-          ${dead ? `<div class="field"><label>사망(발견)일</label><input type="date" id="e-cat-ddate" value="${esc(toYMD(c.deathDate))}"/></div>` : ''}
+          ${dead ? `<div class="field"><label>무지개다리 건넌 날(발견일)</label><input type="date" id="e-cat-ddate" value="${esc(toYMD(c.deathDate))}"/></div>` : ''}
           ${lost ? `<div class="field"><label>마지막으로 본 날</label><input type="date" id="e-cat-mdate" value="${esc(toYMD(c.missingDate))}"/></div>` : ''}
           ${adop ? `<div class="field"><label>입양일</label><input type="date" id="e-cat-adate" value="${esc(toYMD(c.adoptDate))}"/></div><div class="field"><label>입양처·입양자</label><input id="e-cat-anote" value="${esc(c.adoptNote)}"/></div>` : ''}
         </div>
@@ -1154,7 +1174,7 @@ function renderCats(j){
           <button class="btn btn-ghost" data-role="edit-cat" data-id="${c.id}">✏️ 수정</button>
           ${dead || adop ? `<button class="btn btn-ghost" data-role="restore-cat" data-id="${c.id}">↩︎ 되돌리기</button>`
                  : `<button class="btn btn-ghost" data-role="mark-adopt" data-id="${c.id}">🏡 입양</button>${lost ? `<button class="btn btn-ghost" data-role="restore-cat" data-id="${c.id}">🏠 돌아왔어요</button>` : `<button class="btn btn-ghost" data-role="mark-missing" data-id="${c.id}">🔍 행방불명</button>`}
-                    <button class="btn btn-ghost" data-role="mark-dead" data-id="${c.id}">🌈 사망 처리</button>`}
+                    <button class="btn btn-ghost" data-role="mark-dead" data-id="${c.id}">🌈 무지개다리</button>`}
           <button class="btn btn-coral" data-role="delete-cat" data-id="${c.id}">🗑 삭제</button>
         </div>` : ''}
       `;
@@ -1230,7 +1250,7 @@ function renderCats(j){
     }
     else if(role==='delete-cat'){
       const cat = D.cats.find(x=>String(x.id)===id);
-      if(confirm(`정말 '${cat?.name || '이 고양이'}' 프로필을 삭제할까요? 되돌릴 수 없어요.\n(돌아가신 경우에는 삭제 대신 '🌈 사망 처리'를 쓰면 기록이 남아요.)`)){
+      if(confirm(`정말 '${cat?.name || '이 고양이'}' 프로필을 삭제할까요? 되돌릴 수 없어요.\n(돌아가신 경우에는 삭제 대신 '🌈 무지개다리'를 쓰면 기록이 남아요.)`)){
         mutate({ action:'delete', sheet:'Cats', id });
       }
     }
