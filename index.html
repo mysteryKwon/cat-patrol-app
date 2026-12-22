@@ -193,6 +193,16 @@
   .fam-box{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--badge-ink-bg);font-size:12.5px;line-height:1.7;}
   .fam-box b{font-size:12px;}
   .rainbow-box{margin-top:10px;padding:10px 12px;border-radius:8px;border:1px dashed var(--line-dark);font-size:12.5px;line-height:1.6;}
+  /* 드롭다운 목록(선택지) 글자색: 배경과 항상 대비되게 */
+  select option, select optgroup{background:var(--paper);color:var(--ink);}
+  :root,[data-theme="dark"]{color-scheme:dark;} [data-theme="light"]{color-scheme:light;}
+  .feed-photo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;}
+  .feed-thumb{width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--line-dark);cursor:zoom-in;background:var(--paper-dim);}
+  .feed-thumb.sm{width:56px;height:56px;}
+  .file-btn{position:relative;overflow:hidden;display:inline-block;}
+  .file-btn input[type=file]{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0;}
+  .card.missing{border-style:dashed;}
+  .seg.sm{flex-wrap:wrap;} .seg.sm button{padding:6px 10px;font-size:12px;}
 </style>
 </head>
 <body>
@@ -249,9 +259,9 @@
 <script>
 /* ============================= VERSION ============================= */
 // 코드를 수정할 때마다 이 값을 올려주세요. 화면 상단/하단에 자동으로 표시됩니다.
-const APP_VERSION = 'v2.4';
+const APP_VERSION = 'v2.5';
 const APP_VERSION_DATE = '2026-12-22';
-const APP_VERSION_NOTE = 'config.json 환경설정 지원(서버 주소·권한 기준·화면 문구·기본 테마)';
+const APP_VERSION_NOTE = '급식 사진 등록, 고양이 행방불명 처리·별도 관리';
 
 /* ============================= THEME (다크모드 / 화이트모드) ============================= */
 function applyTheme(mode){
@@ -341,6 +351,12 @@ async function apiPost(payload){
   return json.data;
 }
 
+async function apiGetFeedPhotos(day){
+  const res = await fetch(API_URL + (API_URL.includes('?')?'&':'?') + 'feedPhotos=' + encodeURIComponent(day), { method:'GET' });
+  const json = await res.json();
+  if(!json.ok) throw new Error(json.error || '사진 불러오기 실패');
+  return json.data.photos || {};
+}
 function setSyncStatus(mode){
   const dot = document.getElementById('syncDot');
   const label = document.getElementById('syncLabel');
@@ -352,7 +368,7 @@ function setSyncStatus(mode){
 }
 
 /* ============================= STATE ============================= */
-const state = { adminMode:false, tab:'spots', data:null, profile:{name:'', role:'일반'}, editingCatId:null, editPhoto:'', newPhoto:'', busy:false, feedView:null, logView:null, editLogId:null, editSupplyId:null, editNoticeId:null, catView:'active', markDeadId:null };
+const state = { adminMode:false, tab:'spots', data:null, profile:{name:'', role:'일반'}, editingCatId:null, editPhoto:'', newPhoto:'', busy:false, feedView:null, logView:null, editLogId:null, editSupplyId:null, editNoticeId:null, catView:'active', markDeadId:null, markMissingId:null, photoCache:{} };
 
 /* ============================= ROLE PERMISSIONS ============================= */
 // 권한 등급: 일반 < 구역담당자 < 운영자
@@ -427,7 +443,7 @@ function renderStats(){
   const totalSpots = D.spots.length;
   const fidx = feedIndex(D), tday = todayYMD();
   const fedToday = D.spots.filter(s=>{ const r=feedRecOf(fidx, tday, s.id); return !!r && b(r.fed); }).length;
-  const livingCats = D.cats.filter(c=>String(c.status||'')!=='사망');
+  const livingCats = D.cats.filter(c=>!isGone(c) && !isMissing(c));
   const totalCats = livingCats.length;
   const tnrWaiting = livingCats.filter(c=>!(c.tnr===true||c.tnr==='TRUE')).length;
   const wrap = $('#statsStrip'); wrap.innerHTML = '';
@@ -531,7 +547,7 @@ function photoSrc(v){
 function renderBanner(){
   const bn = document.getElementById('backendBanner'); if(!bn) return;
   const v = Number(state.data && state.data.meta && state.data.meta.version) || 0;
-  if(v >= 4){ bn.style.display='none'; bn.innerHTML=''; return; }
+  if(v >= 5){ bn.style.display='none'; bn.innerHTML=''; return; }
   bn.style.display='block';
   bn.innerHTML = '⚠️ <b>서버(Apps Script) 업데이트가 필요해요.</b> 새 Code.gs를 붙여넣고 <b>[배포] → [배포 관리] → 새 버전</b>으로 다시 배포해야 급식 기록·사진 표시가 정상 동작합니다. (설정 가이드 참고)';
 }
@@ -572,6 +588,7 @@ function wireGlobals(){
   document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeLightbox(); });
   document.addEventListener('error', e=>{
     const t = e.target;
+    if(t && t.tagName==='IMG' && t.classList.contains('feed-thumb')){ t.style.display='none'; return; }
     if(t && t.tagName==='IMG' && t.classList.contains('cat-avatar')){
       const ph = document.createElement('div'); ph.className='cat-avatar ph'; ph.textContent='🐾'; ph.title='사진을 불러오지 못했어요';
       t.replaceWith(ph);
@@ -657,6 +674,11 @@ function renderSpots(j){
         <label><input type="checkbox" data-role="clean" data-id="${esc(s.id)}" ${rec&&b(rec.clean)?'checked':''}/> 주변 청소완료</label>
       </div>
       ${rec && (rec.by||rec.time) ? `<div class="rowline"><span>최근 기록: ${esc(rec.by||'')} ${esc(rec.time||'')}</span></div>` : ''}
+      <div class="feed-photo">
+        ${photoSrc(rec && rec.photo) ? `<img class="feed-thumb zoomable" src="${esc(photoSrc(rec.photo))}" alt="오늘 급식 사진" loading="lazy">` : ''}
+        <span class="btn btn-ghost file-btn">📷 ${photoSrc(rec && rec.photo) ? '사진 바꾸기' : '급식 사진 추가'}<input type="file" accept="image/*" data-role="feed-photo" data-id="${esc(s.id)}" aria-label="급식 사진"/></span>
+        ${photoSrc(rec && rec.photo) ? `<button class="btn btn-ghost" data-role="feed-photo-del" data-id="${esc(s.id)}">사진 삭제</button>` : ''}
+      </div>
       <div style="margin-top:10px"><button class="btn btn-amber" data-role="feed" data-id="${esc(s.id)}">${fed?'급식 완료 취소':'✔ 오늘 급식 완료 체크'}</button></div>
     `;
     grid.appendChild(c);
@@ -668,8 +690,19 @@ function renderSpots(j){
     const s = D.spots.find(x=>String(x.id)===t.dataset.id); if(!s) return;
     const key = t.dataset.role;
     if(key==='food' || key==='water' || key==='clean') feedWrite(s, { [key]: t.checked });
+    else if(key==='feed-photo'){
+      const file = t.files && t.files[0]; if(!file) return;
+      resizePhoto(file, { size:420, square:false, soft:32000, hard:45000 })
+        .then(data=> feedWrite(s, { photo:data }))
+        .catch(err=>{ alert(err.message); t.value=''; });
+    }
   });
   grid.addEventListener('click', e=>{
+    if(e.target.dataset.role==='feed-photo-del'){
+      const s0 = D.spots.find(x=>String(x.id)===e.target.dataset.id);
+      if(s0 && confirm('오늘 급식 사진을 삭제할까요?')) feedWrite(s0, { photo:'' });
+      return;
+    }
     if(e.target.dataset.role!=='feed') return;
     const s = D.spots.find(x=>String(x.id)===e.target.dataset.id); if(!s) return;
     const rec = feedRecOf(idx, today, s.id);
@@ -735,10 +768,13 @@ function drawFeedHistory(box){
     html += `<div class="grid grid-2">` + spots.map(s=>{
       const r = feedRecOf(idx, day, s.id), fed = !!r && b(r.fed);
       const st = day>today ? '<span class="badge badge-ink">예정</span>' : fed ? '<span class="badge badge-moss">급식 완료</span>' : '<span class="badge badge-coral">미급식</span>';
+      const pSrc = (r && photoSrc(r.photo)) || photoSrc(state.photoCache[day+'|'+s.id]);
+      const photoHTML = pSrc ? `<div class="feed-photo"><img class="feed-thumb zoomable" src="${esc(pSrc)}" alt="${esc(s.name)} 급식 사진" loading="lazy"></div>`
+        : (r && r.hasPhoto ? `<div class="feed-photo"><button class="btn btn-ghost" data-act="loadphoto" data-day="${day}">📷 사진 불러오기</button></div>` : '');
       const chips = r ? `<span class="chip ${b(r.food)?'ok':''}">사료 ${b(r.food)?'충분':'-'}</span><span class="chip ${b(r.water)?'ok':''}">물 ${b(r.water)?'충분':'-'}</span><span class="chip ${b(r.clean)?'ok':''}">청소 ${b(r.clean)?'완료':'-'}</span>` : '';
       return `<div class="card"><div class="rowline" style="margin-top:0"><h4>${esc(s.name)}</h4>${st}</div>
         ${chips?`<div class="chips">${chips}</div>`:''}
-        ${r && (r.by||r.time) ? `<div class="rowline"><span>기록: ${esc(r.by||'')} ${esc(r.time||'')}</span></div>`:''}</div>`;
+        ${r && (r.by||r.time) ? `<div class="rowline"><span>기록: ${esc(r.by||'')} ${esc(r.time||'')}</span></div>`:''}${photoHTML}</div>`;
     }).join('') + `</div>`;
   } else {
     const ym = fv.month, dim = daysInMonth(ym), [yy,mm] = ym.split('-').map(Number);
@@ -787,6 +823,11 @@ function drawFeedHistory(box){
     const t = e.target.closest('[data-act]'); if(!t || t.disabled) return;
     const act = t.dataset.act;
     if(act==='mode'){ fv.mode = t.dataset.v; redraw(); }
+    else if(act==='loadphoto'){
+      const day = t.dataset.day; t.disabled = true; t.textContent = '불러오는 중...';
+      apiGetFeedPhotos(day).then(ph=>{ Object.keys(ph).forEach(k=>{ state.photoCache[day+'|'+k] = ph[k]; }); redraw(); })
+        .catch(err=>{ alert(err.message); t.disabled = false; t.textContent = '📷 사진 불러오기'; });
+    }
     else if(act==='pick'){ fv.day = t.dataset.day; fv.mode = 'day'; redraw(); }
     else if(act==='prev'){ if(fv.mode==='day') fv.day = addDays(fv.day,-1); else fv.month = addMonths(fv.month,-1); redraw(); }
     else if(act==='next'){
@@ -809,8 +850,10 @@ function avatarHTML(photo, name){
   return p ? `<img class="cat-avatar zoomable" src="${esc(p)}" alt="${esc(name||'고양이 사진')}" loading="lazy" referrerpolicy="no-referrer">` : `<div class="cat-avatar ph">🐾</div>`;
 }
 
-/* 사진을 정사각형(240x240)으로 잘라 JPEG로 줄임 — 구글시트 한 칸(5만자) 제한에 맞추기 위함 */
-function resizePhoto(file){
+/* 사진을 줄여 JPEG로 변환 — 구글시트 한 칸(5만자) 제한에 맞추기 위함.
+   기본: 정사각형 240px(고양이 프로필). opts.square=false 이면 비율 유지(급식 사진, 긴 변 opts.size) */
+function resizePhoto(file, opts){
+  const o = Object.assign({ size:240, square:true, soft:38000, hard:45000 }, opts||{});
   return new Promise((resolve, reject)=>{
     const reader = new FileReader();
     reader.onerror = ()=> reject(new Error('사진 파일을 읽을 수 없어요.'));
@@ -818,15 +861,19 @@ function resizePhoto(file){
       const img = new Image();
       img.onerror = ()=> reject(new Error('이미지 형식을 열 수 없어요. 다른 사진을 선택해주세요.'));
       img.onload = ()=>{
-        const SIZE = 240;
-        const s = Math.min(img.width, img.height);
-        const sx = (img.width - s)/2, sy = (img.height - s)/2;
         const cv = document.createElement('canvas');
-        cv.width = SIZE; cv.height = SIZE;
-        cv.getContext('2d').drawImage(img, sx, sy, s, s, 0, 0, SIZE, SIZE);
+        if(o.square){
+          const s0 = Math.min(img.width, img.height);
+          cv.width = o.size; cv.height = o.size;
+          cv.getContext('2d').drawImage(img, (img.width-s0)/2, (img.height-s0)/2, s0, s0, 0, 0, o.size, o.size);
+        } else {
+          const k = Math.min(1, o.size/Math.max(img.width, img.height));
+          cv.width = Math.max(1, Math.round(img.width*k)); cv.height = Math.max(1, Math.round(img.height*k));
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        }
         let q = 0.78, out = cv.toDataURL('image/jpeg', q);
-        while(out.length > 38000 && q > 0.4){ q -= 0.1; out = cv.toDataURL('image/jpeg', q); }
-        if(out.length > 45000) reject(new Error('사진이 너무 커서 줄일 수 없어요. 다른 사진을 선택해주세요.'));
+        while(out.length > o.soft && q > 0.35){ q -= 0.08; out = cv.toDataURL('image/jpeg', q); }
+        if(out.length > o.hard) reject(new Error('사진이 너무 커서 줄일 수 없어요. 다른 사진을 선택해주세요.'));
         else resolve(out);
       };
       img.src = reader.result;
@@ -834,7 +881,6 @@ function resizePhoto(file){
     reader.readAsDataURL(file);
   });
 }
-
 function setPhotoPreview(id, photo){
   const box = document.getElementById(id);
   if(box) box.innerHTML = avatarHTML(photo);
@@ -903,9 +949,10 @@ function tnrBoxHTML(c, canManage){
 
 /* ---------------- 고양이: 사망(무지개다리) · 가족관계 도우미 ---------------- */
 const isGone = c => String(c && c.status || '') === '사망';
+const isMissing = c => String(c && c.status || '') === '행방불명';
 const hasId = v => v!==undefined && v!==null && String(v)!=='';
 const catById = (cats, id) => hasId(id) ? cats.find(x=>String(x.id)===String(id)) : null;
-const catLabel = x => esc(x.name) + (isGone(x) ? ' 🌈' : '');
+const catLabel = x => esc(x.name) + (isGone(x) ? ' 🌈' : isMissing(x) ? ' 🔍' : '');
 /* 자기 자신의 후손(새끼·손주…)은 부모 후보에서 제외 (가족관계가 꼬이는 것 방지) */
 function descendantsOf(cats, id){
   const out = new Set(), q = [String(id)];
@@ -959,28 +1006,46 @@ function renderCats(j){
   const canManage = can('catManage');
   panelHead(j,'고양이 프로필','사진·연령·성별, TNR(귀 컷팅) 여부와 TNR 일정, 자주 출몰하는 급식소를 관리합니다.');
 
-  const living = D.cats.filter(c=>!isGone(c));
+  const living = D.cats.filter(c=>!isGone(c) && !isMissing(c));
+  const missing = D.cats.filter(isMissing).sort((a,b2)=> String(toYMD(b2.missingDate)).localeCompare(String(toYMD(a.missingDate))));
   const gone = D.cats.filter(isGone).sort((a,b2)=> String(toYMD(b2.deathDate)).localeCompare(String(toYMD(a.deathDate))));
-  const view = state.catView === 'memorial' ? 'memorial' : 'active';
+  const view = state.catView === 'memorial' ? 'memorial' : state.catView === 'missing' ? 'missing' : 'active';
   const seg = el('div','seg sm', `
     <button data-act="catview" data-v="active" class="${view==='active'?'on':''}">🐈 함께하는 아이들 ${living.length}</button>
+    <button data-act="catview" data-v="missing" class="${view==='missing'?'on':''}">🔍 행방불명 ${missing.length}</button>
     <button data-act="catview" data-v="memorial" class="${view==='memorial'?'on':''}">🌈 무지개다리 ${gone.length}</button>`);
   seg.addEventListener('click', e=>{
     const t = e.target.closest('[data-act=catview]'); if(!t) return;
-    state.catView = t.dataset.v; state.editingCatId = null; state.markDeadId = null; renderJournal();
+    state.catView = t.dataset.v; state.editingCatId = null; state.markDeadId = null; state.markMissingId = null; renderJournal();
   });
   j.appendChild(seg);
 
   const untnr = living.filter(c=>!b(c.tnr));
   if(view==='active' && untnr.length) j.appendChild(el('div','note', `TNR가 필요한 고양이 ${untnr.length}마리: ${untnr.map(c=>esc(c.name)).join(', ')}`));
   if(view==='memorial') j.appendChild(el('div','note', '🌈 먼저 떠난 아이들을 기억하는 공간이에요. 통계(등록 고양이·TNR 대기)에는 포함되지 않습니다.'));
+  if(view==='missing') j.appendChild(el('div','note', '🔍 한동안 보이지 않는 아이들이에요. 다시 나타나면 "🏠 돌아왔어요"를 눌러 주세요. 통계(등록 고양이·TNR 대기)에는 포함되지 않습니다.'));
 
   const grid = el('div','grid grid-2');
-  const shown = view==='memorial' ? gone : living;
-  if(shown.length===0) grid.appendChild(el('div','empty', view==='memorial' ? '무지개다리를 건넌 아이가 없어요.' : '등록된 고양이가 없어요.'));
+  const shown = view==='memorial' ? gone : view==='missing' ? missing : living;
+  if(shown.length===0) grid.appendChild(el('div','empty', view==='memorial' ? '무지개다리를 건넌 아이가 없어요.' : view==='missing' ? '행방불명인 아이가 없어요.' : '등록된 고양이가 없어요.'));
   shown.forEach(c=>{
-    const tnr = b(c.tnr), dead = isGone(c);
-    const card = el('div','card'+(dead?' gone':''));
+    const tnr = b(c.tnr), dead = isGone(c), lost = isMissing(c);
+    const card = el('div','card'+(dead?' gone':'')+(lost?' missing':''));
+
+    if(state.markMissingId === c.id){
+      card.innerHTML = `
+        <div class="form-title">🔍 ${esc(c.name)} 행방불명 처리</div>
+        <div class="note" style="margin-bottom:10px">'행방불명' 목록으로 옮겨지고 통계에서 빠져요. 정보는 지워지지 않고, 다시 나타나면 언제든 되돌릴 수 있어요.</div>
+        <div class="fgrid">
+          <div class="field"><label>마지막으로 본 날</label><input type="date" id="m-cat-date" value="${todayYMD()}" max="${todayYMD()}"/></div>
+        </div>
+        <div class="field" style="margin-top:10px"><label>마지막 목격 장소·메모 (선택)</label><textarea id="m-cat-note" placeholder="예: 101동 뒤 화단에서 마지막으로 봄, 다친 다리가 걱정됨"></textarea></div>
+        <div class="form-actions">
+          <button class="btn btn-ghost" data-role="cancel-missing">취소</button>
+          <button class="btn btn-coral" data-role="save-missing" data-id="${c.id}">🔍 행방불명 처리</button>
+        </div>`;
+      grid.appendChild(card); return;
+    }
 
     if(state.markDeadId === c.id){
       card.innerHTML = `
@@ -1021,8 +1086,10 @@ function renderCats(j){
           ${tnrFieldsHTML('e', c, D.hospitals)}
           ${familyFieldsHTML('e', c, D.cats)}
           ${dead ? `<div class="field"><label>사망(발견)일</label><input type="date" id="e-cat-ddate" value="${esc(toYMD(c.deathDate))}"/></div>` : ''}
+          ${lost ? `<div class="field"><label>마지막으로 본 날</label><input type="date" id="e-cat-mdate" value="${esc(toYMD(c.missingDate))}"/></div>` : ''}
         </div>
         ${dead ? `<div class="field" style="margin-top:10px"><label>사유·메모</label><textarea id="e-cat-dnote">${esc(c.deathNote)}</textarea></div>` : ''}
+        ${lost ? `<div class="field" style="margin-top:10px"><label>마지막 목격 장소·메모</label><textarea id="e-cat-mnote">${esc(c.missingNote)}</textarea></div>` : ''}
         <div class="field" style="margin-top:10px"><label>특이사항</label><textarea id="e-cat-note">${esc(c.note)}</textarea></div>
         <div class="form-actions">
           <button class="btn btn-ghost" data-role="cancel-edit" data-id="${c.id}">취소</button>
@@ -1035,19 +1102,22 @@ function renderCats(j){
         <div style="display:flex;gap:12px;align-items:flex-start">
           ${avatarHTML(c.photo, c.name)}
           <div style="flex:1;min-width:0">
-            <div class="rowline" style="margin-top:0"><h4>${esc(c.name)}</h4>${dead?'<span class="badge badge-ink">🌈 무지개다리</span>':tnr?'<span class="badge badge-moss">TNR 완료 ✂️</span>':'<span class="badge badge-coral">TNR 필요</span>'}</div>
+            <div class="rowline" style="margin-top:0"><h4>${esc(c.name)}</h4>${dead?'<span class="badge badge-ink">🌈 무지개다리</span>':lost?'<span class="badge badge-amber">🔍 행방불명</span>':tnr?'<span class="badge badge-moss">TNR 완료 ✂️</span>':'<span class="badge badge-coral">TNR 필요</span>'}</div>
             <div class="rowline"><span>${esc(c.age)} · ${esc(c.sex)}</span></div>
             <div class="rowline"><span>📍 ${esc(c.spot)}</span></div>
           </div>
         </div>
         <p style="font-size:12.5px;color:var(--ink-soft);margin:10px 0 0;line-height:1.5">${esc(c.note)}</p>
-        ${dead ? `<div class="rainbow-box">🌈 <b>${esc(toYMD(c.deathDate) || '날짜 미상')}</b> 무지개다리를 건넜어요${c.deathNote?`<br>${esc(c.deathNote)}`:''}</div>` : tnrBoxHTML(c, canManage)}
+        ${dead ? `<div class="rainbow-box">🌈 <b>${esc(toYMD(c.deathDate) || '날짜 미상')}</b> 무지개다리를 건넜어요${c.deathNote?`<br>${esc(c.deathNote)}`:''}</div>`
+          : lost ? `<div class="rainbow-box">🔍 마지막으로 본 날 <b>${esc(toYMD(c.missingDate) || '날짜 미상')}</b>${c.missingNote?`<br>${esc(c.missingNote)}`:''}</div>`
+          : tnrBoxHTML(c, canManage)}
         ${familyBoxHTML(c, D.cats)}
         ${canManage ? `
         <div class="item-actions" style="margin-top:10px">
           <button class="btn btn-ghost" data-role="edit-cat" data-id="${c.id}">✏️ 수정</button>
           ${dead ? `<button class="btn btn-ghost" data-role="restore-cat" data-id="${c.id}">↩︎ 되돌리기</button>`
-                 : `<button class="btn btn-ghost" data-role="mark-dead" data-id="${c.id}">🌈 사망 처리</button>`}
+                 : `${lost ? `<button class="btn btn-ghost" data-role="restore-cat" data-id="${c.id}">🏠 돌아왔어요</button>` : `<button class="btn btn-ghost" data-role="mark-missing" data-id="${c.id}">🔍 행방불명</button>`}
+                    <button class="btn btn-ghost" data-role="mark-dead" data-id="${c.id}">🌈 사망 처리</button>`}
           <button class="btn btn-coral" data-role="delete-cat" data-id="${c.id}">🗑 삭제</button>
         </div>` : ''}
       `;
@@ -1064,28 +1134,37 @@ function renderCats(j){
       state.editPhoto = photoSrc(cat?.photo) ? String(cat.photo).trim() : '';
       renderJournal();
     }
-    else if(role==='mark-dead'){ state.markDeadId = Number(id); state.editingCatId = null; renderJournal(); }
+    else if(role==='mark-dead'){ state.markDeadId = Number(id); state.editingCatId = null; state.markMissingId = null; renderJournal(); }
     else if(role==='cancel-dead'){ state.markDeadId = null; renderJournal(); }
+    else if(role==='mark-missing'){ state.markMissingId = Number(id); state.editingCatId = null; state.markDeadId = null; renderJournal(); }
+    else if(role==='cancel-missing'){ state.markMissingId = null; renderJournal(); }
+    else if(role==='save-missing'){
+      const d = $('#m-cat-date').value;
+      state.markMissingId = null;
+      mutate({ action:'update', sheet:'Cats', id, fields:{ status:'행방불명', missingDate:/^\d{4}-\d{2}-\d{2}$/.test(d)?d:todayYMD(), missingNote:$('#m-cat-note').value.trim() } });
+    }
     else if(role==='save-dead'){
       const d = $('#d-cat-date').value;
       state.markDeadId = null;
-      mutate({ action:'update', sheet:'Cats', id, fields:{ status:'사망', deathDate:/^\d{4}-\d{2}-\d{2}$/.test(d)?d:todayYMD(), deathNote:$('#d-cat-note').value.trim() } });
+      mutate({ action:'update', sheet:'Cats', id, fields:{ status:'사망', deathDate:/^\d{4}-\d{2}-\d{2}$/.test(d)?d:todayYMD(), deathNote:$('#d-cat-note').value.trim(), missingDate:'', missingNote:'' } });
     }
     else if(role==='restore-cat'){
       const cat = D.cats.find(x=>String(x.id)===id);
       if(confirm(`'${cat?.name || '이 고양이'}'를 다시 '함께하는 아이들'로 되돌릴까요?`)){
         state.catView = 'active';
-        mutate({ action:'update', sheet:'Cats', id, fields:{ status:'', deathDate:'', deathNote:'' } });
+        mutate({ action:'update', sheet:'Cats', id, fields:{ status:'', deathDate:'', deathNote:'', missingDate:'', missingNote:'' } });
       }
     }
     else if(role==='cancel-edit'){ state.editingCatId = null; state.editPhoto = ''; renderJournal(); }
     else if(role==='clear-edit-photo'){ state.editPhoto = ''; setPhotoPreview('e-photo-preview', ''); const f=$('#e-cat-photo'); if(f) f.value=''; }
     else if(role==='save-edit'){
       const photo = state.editPhoto || '';
-      const wasGone = isGone(D.cats.find(x=>String(x.id)===id));
+      const curCat = D.cats.find(x=>String(x.id)===id);
+      const wasGone = isGone(curCat), wasLost = isMissing(curCat);
       state.editingCatId = null; state.editPhoto = '';
       mutate({ action:'update', sheet:'Cats', id, fields:{
         ...(wasGone ? { deathDate: $('#e-cat-ddate').value || '', deathNote: $('#e-cat-dnote').value.trim() } : {}),
+        ...(wasLost ? { missingDate: $('#e-cat-mdate').value || '', missingNote: $('#e-cat-mnote').value.trim() } : {}),
         ...readFamilyFields('e'),
         name: $('#e-cat-name').value.trim() || '이름 없음',
         age: $('#e-cat-age').value || '추정 불가',
