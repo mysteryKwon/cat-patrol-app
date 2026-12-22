@@ -139,6 +139,10 @@
   .log-date{font-family:var(--font-mono);font-size:11px;color:var(--ink-soft);width:108px;flex-shrink:0;padding-top:2px;word-break:break-all;overflow-wrap:anywhere;}
   .log-body{min-width:0;flex:1;}
   .log-body b{font-size:13.5px;} .log-body p{margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);line-height:1.5;}
+  .region-strip{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;}
+  .region-chip{flex:0 0 auto;text-align:left;background:var(--paper-dim);color:var(--ink);border:1px solid var(--line, rgba(128,128,128,.3));border-radius:10px;padding:8px 12px;cursor:pointer;font:inherit;display:flex;flex-direction:column;gap:2px;}
+  .region-chip span{font-size:11.5px;color:var(--ink-soft);}
+  #member-region{max-width:150px;}
   .notice-item{padding:12px 14px;background:var(--paper-dim);border-radius:8px;margin-bottom:8px;}
   .notice-item .meta{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-soft);margin-top:4px;}
 
@@ -232,7 +236,8 @@
 
     <div class="memberbar">
       <div class="who">
-        👤 <select id="member-role">
+        👤 <select id="member-region" aria-label="지역 선택"></select>
+        <select id="member-role">
           <option value="일반">일반</option>
           <option value="구역담당자">구역담당자 (캣맘·캣대디)</option>
           <option value="운영자">운영자</option>
@@ -261,9 +266,9 @@
 <script>
 /* ============================= VERSION ============================= */
 // 코드를 수정할 때마다 이 값을 올려주세요. 화면 상단/하단에 자동으로 표시됩니다.
-const APP_VERSION = 'v2.7.1';
+const APP_VERSION = 'v2.8';
 const APP_VERSION_DATE = '2026-12-22';
-const APP_VERSION_NOTE = '고양이 메뉴 표기를 무지개다리로 변경, 저장 실패 시 원인 안내 강화';
+const APP_VERSION_NOTE = '지역별 관리(대구 아파트·광명 주택 등): 지역 선택, 지역별 급식소·고양이·일지·물품·공지·명단';
 
 /* ============================= THEME (다크모드 / 화이트모드) ============================= */
 function applyTheme(mode){
@@ -370,7 +375,7 @@ function setSyncStatus(mode){
 }
 
 /* ============================= STATE ============================= */
-const state = { adminMode:false, tab:'spots', data:null, profile:{name:'', role:'일반'}, editingCatId:null, editPhoto:'', newPhoto:'', busy:false, feedView:null, logView:null, editLogId:null, editSupplyId:null, editNoticeId:null, catView:'active', markDeadId:null, markMissingId:null, markAdoptId:null, photoCache:{}, editManagerId:null };
+const state = { adminMode:false, tab:'spots', data:null, profile:{name:'', role:'일반', region:''}, editingCatId:null, editPhoto:'', newPhoto:'', busy:false, feedView:null, logView:null, editLogId:null, editSupplyId:null, editNoticeId:null, catView:'active', markDeadId:null, markMissingId:null, markAdoptId:null, photoCache:{}, editManagerId:null };
 
 /* ============================= ROLE PERMISSIONS ============================= */
 // 권한 등급: 일반 < 구역담당자 < 운영자
@@ -390,7 +395,7 @@ const CONFIG_DEFAULT = {
     spotRegister: '구역담당자',     // 새 급식소 등록
     catManage: '구역담당자',        // 고양이 등록·수정·삭제·무지개다리 처리·TNR 단계
     recordEdit: '구역담당자',       // 일지·재고·공지 수정/삭제
-    managerRegistry: '운영자',      // 구역담당자·운영자 명단 등록/수정/삭제
+    managerRegistry: '운영자', regionManage: '운영자',      // 구역담당자·운영자 명단 등록/수정/삭제
   },
 };
 let CFG = JSON.parse(JSON.stringify(CONFIG_DEFAULT));
@@ -423,6 +428,51 @@ const $ = sel => document.querySelector(sel);
 const el = (tag, cls, html) => { const e=document.createElement(tag); if(cls) e.className=cls; if(html!=null) e.innerHTML=html; return e; };
 function todayShort(){ const d=new Date(); return (d.getMonth()+1+'').padStart(2,'0')+'/'+(d.getDate()+'').padStart(2,'0'); }
 function todayStr(){ const d=new Date(); return d.toLocaleDateString('ko-KR', {year:'numeric', month:'long', day:'numeric', weekday:'long'}); }
+/* ============================= 지역(Region) ============================= */
+const NO_REGION = '__none__';
+function regionNames(){ return ((state.data && state.data.regions) || []).map(r=>String(r.name)).filter(Boolean); }
+function curRegion(){ return state.profile.region || ''; }
+function regionLabel(v){ return v===NO_REGION ? '지역 미지정' : (v || '전체 지역'); }
+function inRegion(v){ const g = curRegion(); if(!g) return true; v = String(v||''); return g===NO_REGION ? v==='' : v===g; }
+function inRegionOrCommon(v){ const g = curRegion(); if(!g) return true; v = String(v||''); return g===NO_REGION ? v==='' : (v==='' || v===g); }
+function spotRegionByName(name, spots){ const m = (spots||[]).filter(s=>String(s.name)===String(name)); return m.length===1 ? String(m[0].region||'') : ''; }
+function rowRegion(x, allSpots){ return (x.region!==undefined && String(x.region)!=='') ? String(x.region) : spotRegionByName(x.spot, allSpots); }
+/* 현재 선택한 지역의 데이터만 담은 화면용 사본 (전체 지역이면 전부) */
+function scoped(){
+  const D = state.data, all = D.spots||[];
+  const spots = all.filter(sp=>inRegion(sp.region));
+  const ids = new Set(spots.map(sp=>String(sp.id)));
+  return Object.assign({}, D, {
+    spots,
+    cats: (D.cats||[]).filter(c=>inRegion(rowRegion(c, all))),
+    logs: (D.logs||[]).filter(l=>inRegion(rowRegion(l, all))),
+    feedings: (D.feedings||[]).filter(f=>ids.has(String(f.spotId))),
+    supplies: (D.supplies||[]).filter(x=>inRegionOrCommon(x.region)),
+    notices: (D.notices||[]).filter(x=>inRegionOrCommon(x.region)),
+  });
+}
+function regionOptionsHTML(sel, opts){
+  opts = opts||{};
+  const names = regionNames();
+  let h = opts.common ? `<option value="">${esc(opts.common)}</option>` : (opts.none ? `<option value="">지역 미지정</option>` : '');
+  h += names.map(n=>`<option value="${esc(n)}" ${n===sel?'selected':''}>${esc(n)}</option>`).join('');
+  return h;
+}
+/* 새 항목에 붙일 기본 지역: 지금 선택한 지역 (전체/미지정이면 빈 값) */
+function defaultRegion(){ const g = curRegion(); return (g && g!==NO_REGION) ? g : ''; }
+let regionSig = '';
+function updateRegionSelect(){
+  const sel = document.getElementById('member-region'); if(!sel || !state.data) return;
+  const names = regionNames();
+  if(state.profile.region && state.profile.region!==NO_REGION && !names.includes(state.profile.region)){ state.profile.region=''; savePersonal('member-profile', state.profile); }
+  const hasBlank = (state.data.spots||[]).some(sp=>!String(sp.region||'')) && names.length>0;
+  if(state.profile.region===NO_REGION && !hasBlank){ state.profile.region=''; savePersonal('member-profile', state.profile); }
+  const sig = names.join('\u0001')+'|'+hasBlank+'|'+curRegion();
+  if(sig===regionSig) return; regionSig = sig;
+  sel.style.display = names.length ? '' : 'none';   // 지역을 등록하기 전에는 보이지 않음
+  sel.innerHTML = `<option value="">🏘️ 전체 지역</option>` + names.map(n=>`<option value="${esc(n)}" ${n===state.profile.region?'selected':''}>${esc(n)}</option>`).join('') + (hasBlank?`<option value="${NO_REGION}" ${state.profile.region===NO_REGION?'selected':''}>지역 미지정</option>`:'');
+  sel.value = curRegion();
+}
 function whoAmI(){ return state.profile.name?.trim() || '익명'; }
 
 async function explainSaveError(e, payload){
@@ -436,14 +486,14 @@ async function explainSaveError(e, payload){
     t += '서버에 아예 연결되지 않았어요.\n① 인터넷(와이파이·데이터)을 확인하세요.\n② Apps Script 배포의 [액세스 권한]이 "모든 사용자"인지 확인하세요.\n③ 연결 주소가 맞는지 확인하세요.';
   }else{
     t += '데이터 읽기는 되는데 저장 요청만 막혔어요. 서버(Code.gs)가 최신이 아닌 경우가 가장 흔해요.\n';
-    if(v && v < 7) t += '→ 지금 연결된 서버는 v' + v + ' 입니다(명단 기능은 v7 필요).\n';
+    if(v && v < 8) t += '→ 지금 연결된 서버는 v' + v + ' 입니다(지역·명단 기능은 v8 필요).\n';
     t += 'Apps Script에서 새 Code.gs 저장 → [배포] → [배포 관리] → 연필 → 버전 "새 버전" → 배포 를 해 주세요. 그 후 앱을 두 번 새로고침하면 됩니다.';
   }
   return t;
 }
 async function mutate(payload){
-  if(payload && payload.sheet === 'Managers' && state.data && state.data.meta && Number(state.data.meta.version) < 7){
-    alert('연결된 서버(Code.gs)가 아직 예전 버전(v' + state.data.meta.version + ')이라 명단을 저장할 수 없어요.\nApps Script에서 새 Code.gs 저장 → [배포 관리] → 새 버전으로 배포한 뒤, 앱을 두 번 새로고침해 주세요.');
+  if(payload && (payload.sheet === 'Managers' || payload.sheet === 'Regions' || payload.action === 'renameRegion') && state.data && state.data.meta && Number(state.data.meta.version) < 8){
+    alert('연결된 서버(Code.gs)가 아직 예전 버전(v' + state.data.meta.version + ')이라 지역·명단을 저장할 수 없어요.\nApps Script에서 새 Code.gs 저장 → [배포 관리] → 새 버전으로 배포한 뒤, 앱을 두 번 새로고침해 주세요.');
     return;
   }
   if(state.busy){ renderJournal(); return; }   // 저장 중에는 중복 요청 방지
@@ -462,7 +512,7 @@ async function mutate(payload){
 
 /* ============================= STATS ============================= */
 function renderStats(){
-  const D = state.data;
+  const D = scoped();
   const totalSpots = D.spots.length;
   const fidx = feedIndex(D), tday = todayYMD();
   const fedToday = D.spots.filter(s=>{ const r=feedRecOf(fidx, tday, s.id); return !!r && b(r.fed); }).length;
@@ -472,6 +522,27 @@ function renderStats(){
   const wrap = $('#statsStrip'); wrap.innerHTML = '';
   [['운영 급식소', totalSpots+' 곳'],['오늘 급식 완료', fedToday+' / '+totalSpots],['등록 고양이', totalCats+' 마리'],['TNR 대기', tnrWaiting+' 마리']]
     .forEach(([lbl,num])=> wrap.appendChild(el('div','stat', `<div class="num">${num}</div><div class="lbl">${lbl}</div>`)));
+  renderRegionStrip();
+}
+/* 전체 지역을 보고 있을 때: 지역별 한눈에 보기 (누르면 그 지역으로 이동) */
+function renderRegionStrip(){
+  let box = document.getElementById('regionStrip');
+  if(!box){ box = el('div',''); box.id='regionStrip'; const sw = document.getElementById('statsStrip'); sw.parentNode.insertBefore(box, sw.nextSibling); }
+  box.innerHTML = '';
+  const names = regionNames();
+  if(curRegion() || !names.length || !state.data) return;
+  const D = state.data, all = D.spots||[], fidx = feedIndex(D), tday = todayYMD();
+  const rows = names.concat(all.some(sp=>!String(sp.region||'')) ? [NO_REGION] : []);
+  const wrap = el('div','region-strip');
+  rows.forEach(rn=>{
+    const sp = all.filter(x=> rn===NO_REGION ? !String(x.region||'') : String(x.region)===rn);
+    const done = sp.filter(x=>{ const r=feedRecOf(fidx,tday,x.id); return !!r && b(r.fed); }).length;
+    const cats = (D.cats||[]).filter(c=>!isGone(c)&&!isMissing(c)&&!isAdopted(c)&&(rn===NO_REGION ? rowRegion(c,all)==='' : rowRegion(c,all)===rn)).length;
+    const chip = el('button','region-chip', `<b>${esc(regionLabel(rn))}</b><span>급식소 ${sp.length} · 오늘 ${done}/${sp.length} · 고양이 ${cats}</span>`);
+    chip.type='button'; chip.onclick = ()=>{ state.profile.region = rn; savePersonal('member-profile', state.profile); regionSig=''; nameFieldSig=''; renderJournal(); };
+    wrap.appendChild(chip);
+  });
+  box.appendChild(wrap);
 }
 /* helper: sheets returns 'TRUE'/'FALSE' strings sometimes -> normalize to boolean on read */
 function b(v){ return v===true || v==='TRUE' || v===1 || v==='1'; }
@@ -579,7 +650,7 @@ function photoSrc(v){
 function renderBanner(){
   const bn = document.getElementById('backendBanner'); if(!bn) return;
   const v = Number(state.data && state.data.meta && state.data.meta.version) || 0;
-  if(v >= 7){ bn.style.display='none'; bn.innerHTML=''; return; }
+  if(v >= 8){ bn.style.display='none'; bn.innerHTML=''; return; }
   bn.style.display='block';
   bn.innerHTML = '⚠️ <b>서버(Apps Script) 업데이트가 필요해요.</b> 새 Code.gs를 붙여넣고 <b>[배포] → [배포 관리] → 새 버전</b>으로 다시 배포해야 급식 기록·사진 표시가 정상 동작합니다. (설정 가이드 참고)';
 }
@@ -659,6 +730,7 @@ function renderJournal(){
   else if(state.tab==='logs') renderLogs(j);
   else if(state.tab==='community') renderCommunity(j);
   renderBanner();
+  updateRegionSelect();
   updateNameField(false);   // 명단이 바뀌었을 수 있으니 이름 칸 갱신
   renderStats();
 }
@@ -674,7 +746,7 @@ function getFeedView(){
   return state.feedView;
 }
 function renderSpots(j){
-  const D = state.data;
+  const D = scoped();
   const idx = feedIndex(D), today = todayYMD();
   panelHead(j,'급식소 관리','오늘의 급식 상태는 날짜가 바뀌면 자동으로 새로 시작되고, 지난 기록은 아래 "급식 현황"에서 월·일별로 볼 수 있어요.');
   j.appendChild(el('div','note', `🔒 급식소 위치·담당자 정보는 ${esc(CFG.permissions.spotDetail)} 이상만 볼 수 있어요. 일반 회원 화면에는 노출되지 않습니다.`));
@@ -697,7 +769,7 @@ function renderSpots(j){
     const fed = !!rec && b(rec.fed);
     const c = el('div','card');
     c.innerHTML = `
-      <div class="rowline" style="margin-top:0"><h4>${esc(s.name)}</h4>${fed?'<span class="badge badge-moss">오늘 급식 완료</span>':'<span class="badge badge-coral">급식 필요</span>'}</div>
+      <div class="rowline" style="margin-top:0"><h4>${esc(s.name)}</h4>${s.region?`<span class="badge badge-ink">${esc(s.region)}</span>`:''}${fed?'<span class="badge badge-moss">오늘 급식 완료</span>':'<span class="badge badge-coral">급식 필요</span>'}</div>
       ${canSeeSpotDetail ? `
       <div class="rowline"><span>📍 ${esc(state.adminMode? s.detail : s.zone)}</span></div>
       <div class="rowline"><span>담당 ${esc(s.manager)}</span></div>` : ''}
@@ -706,6 +778,7 @@ function renderSpots(j){
         <label><input type="checkbox" data-role="water" data-id="${esc(s.id)}" ${rec&&b(rec.water)?'checked':''}/> 물 충분</label>
         <label><input type="checkbox" data-role="clean" data-id="${esc(s.id)}" ${rec&&b(rec.clean)?'checked':''}/> 주변 청소완료</label>
       </div>
+      ${can('spotRegister') && regionNames().length ? `<div class="rowline"><span>지역 <select data-role="spot-region" data-id="${esc(s.id)}" aria-label="급식소 지역">${regionOptionsHTML(String(s.region||''), {none:true})}</select></span></div>` : ''}
       ${rec && (rec.by||rec.time) ? `<div class="rowline"><span>최근 기록: ${esc(rec.by||'')} ${esc(rec.time||'')}</span></div>` : ''}
       <div class="feed-photo">
         ${feedPhotoList(rec).map(p=>`<span class="thumb-wrap"><img class="feed-thumb zoomable" src="${esc(p.src)}" alt="오늘 급식 사진" loading="lazy"><button class="thumb-x" data-role="feed-photo-del" data-id="${esc(s.id)}" data-slot="${p.slot}" aria-label="사진 삭제">×</button></span>`).join('')}
@@ -723,6 +796,7 @@ function renderSpots(j){
     const t = e.target; if(!t.dataset.id) return;
     const s = D.spots.find(x=>String(x.id)===t.dataset.id); if(!s) return;
     const key = t.dataset.role;
+    if(key==='spot-region'){ mutate({ action:'update', sheet:'Spots', id:String(s.id), fields:{ region:t.value } }); return; }
     if(key==='food' || key==='water' || key==='clean') feedWrite(s, { [key]: t.checked });
     else if(key==='feed-photo'){
       const free = FEED_SLOTS.filter(k=>!photoSrc((feedRecOf(idx, today, s.id)||{})[k]));
@@ -759,8 +833,9 @@ function renderSpots(j){
   if(can('spotRegister')){
     const form = el('div','form');
     form.innerHTML = `
-      <div class="form-title">➕ 새 급식소 등록</div>
+      <div class="form-title">➕ 새 급식소 등록${curRegion()&&curRegion()!==NO_REGION?` <span style="font-weight:400;color:var(--ink-soft)">· ${esc(curRegion())}</span>`:''}</div>
       <div class="fgrid">
+        ${regionNames().length ? `<div class="field"><label>지역</label><select id="f-spot-region">${regionOptionsHTML(defaultRegion(), {none:true})}</select></div>` : ''}
         <div class="field"><label>급식소 이름</label><input id="f-spot-name" placeholder="예: 103동 화단"/></div>
         <div class="field"><label>대략 구역 (공개용)</label><input id="f-spot-zone" placeholder="예: 103동 구역" value="${esc(myZone())}"/></div>
         <div class="field"><label>상세 위치 (구역담당자 이상 전용)</label><input id="f-spot-detail" placeholder="예: 103동 뒤 화단 모퉁이"/></div>
@@ -771,7 +846,7 @@ function renderSpots(j){
     j.appendChild(form);
     $('#f-spot-submit').onclick = ()=>{
       const name = $('#f-spot-name').value.trim(); if(!name) return;
-      mutate({ action:'append', sheet:'Spots', row:{ name, zone:$('#f-spot-zone').value||'미지정 구역', manager:$('#f-spot-manager').value||'미배정',
+      mutate({ action:'append', sheet:'Spots', row:{ region:($('#f-spot-region')?$('#f-spot-region').value:''), name, zone:$('#f-spot-zone').value||'미지정 구역', manager:$('#f-spot-manager').value||'미배정',
         detail:$('#f-spot-detail').value||'상세 위치 미입력', food:'', water:'', clean:false, fedToday:false } });
     };
   } else {
@@ -781,7 +856,7 @@ function renderSpots(j){
 
 /* 급식 현황: 일별 / 월별 (이 영역만 다시 그림 → 화면 위치가 튀지 않음) */
 function drawFeedHistory(box){
-  const D = state.data, fv = getFeedView();
+  const D = scoped(), fv = getFeedView();
   const idx = feedIndex(D), today = todayYMD(), spots = D.spots, N = spots.length;
   let first = today;
   (D.feedings||[]).forEach(r=>{ const d=toYMD(r.date); if(d && d<first) first=d; });
@@ -1041,7 +1116,7 @@ function familyBoxHTML(c, cats){
 }
 
 function renderCats(j){
-  const D = state.data;
+  const D = scoped();
   const canManage = can('catManage');
   panelHead(j,'고양이 프로필','사진·연령·성별, TNR(귀 컷팅) 여부와 TNR 일정, 자주 출몰하는 급식소를 관리합니다.');
 
@@ -1289,7 +1364,9 @@ function renderCats(j){
       const name = $('#f-cat-name').value.trim(); if(!name) return;
       const photo = state.newPhoto || '';
       state.newPhoto = '';
+      const sp0 = (D.spots||[]).find(x=>String(x.name)===$('#f-cat-spot').value);
       mutate({ action:'append', sheet:'Cats', row:{
+        region: String((sp0 && sp0.region) || defaultRegion()),
         name, age:$('#f-cat-age').value||'추정 불가', sex:$('#f-cat-sex').value,
         spot:$('#f-cat-spot').value, note:$('#f-cat-note').value||'특이사항 없음',
         photo,
@@ -1348,7 +1425,7 @@ function logItemHTML(e, canEdit, D){
   </div>`;
 }
 function renderLogs(j){
-  const D = state.data, lv = getLogView(), today = todayYMD();
+  const D = scoped(), lv = getLogView(), today = todayYMD();
   const canEdit = can('recordEdit');
   panelHead(j,'활동·건강일지','매일의 급식 기록과 건강 특이사항을 남겨 다음 담당자와 공유합니다. 월별·일별로 나눠 볼 수 있어요.');
 
@@ -1449,7 +1526,8 @@ function renderLogs(j){
   $('#f-log-submit').onclick = ()=>{
     const d = $('#f-log-date').value;
     const day = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : today;
-    mutate({ action:'append', sheet:'Logs', row:{ date: day+' '+nowHM(), spot:$('#f-log-spot').value, manager:$('#f-log-manager').value||'익명',
+    const spL = (D.spots||[]).find(x=>String(x.name)===$('#f-log-spot').value);
+    mutate({ action:'append', sheet:'Logs', row:{ region: String((spL && spL.region) || defaultRegion()), date: day+' '+nowHM(), spot:$('#f-log-spot').value, manager:$('#f-log-manager').value||'익명',
       fed:$('#f-log-fed').checked, clean:$('#f-log-clean').checked, note:$('#f-log-note').value||'특이사항 없음' } });
     lv.day = day; lv.month = day.slice(0,7);
   };
@@ -1458,6 +1536,67 @@ function renderLogs(j){
 /* ---------------- 5. 커뮤니티 & 알림 (재고·공지 수정/삭제) ---------------- */
 function noticeDateText(v){ return toYMD(v) || (v ? String(v) : '-'); }
 /* ---------------- 구역담당자·운영자 명단 ---------------- */
+function renderRegionAdmin(j){
+  if(!can('regionManage')) return;
+  const D = state.data, list = D.regions || [];
+  j.appendChild(el('div','divider'));
+  j.appendChild(el('div','form-title','🏘️ 지역 관리'));
+  j.appendChild(el('div','note','지역(예: 대구 아파트, 광명 주택)을 만들면 급식소·고양이·일지·물품·공지·담당자 명단이 지역별로 나뉘어 관리돼요. 상단 지역 칸에서 지역을 고르면 그 지역만 보이고, "전체 지역"에서는 지역별 요약을 볼 수 있어요. 기존 급식소는 급식소 카드의 "지역" 칸에서 지역을 정해 주세요.'));
+  const all = D.spots||[];
+  const box = el('div','');
+  if(!list.length) box.appendChild(el('div','empty','아직 등록된 지역이 없어요. 아래에서 첫 지역을 만들어 보세요.'));
+  list.forEach(r=>{
+    const nm = String(r.name);
+    const nSpot = all.filter(x=>String(x.region)===nm).length;
+    const nCat = (D.cats||[]).filter(c=>rowRegion(c,all)===nm && !isGone(c)&&!isMissing(c)&&!isAdopted(c)).length;
+    const nMgr = (D.managers||[]).filter(x=>String(x.region)===nm).length;
+    if(String(state.editRegionId)===String(r.id)){
+      box.appendChild(el('div','notice-item', `<div class="fgrid">
+        <div class="field"><label>지역 이름</label><input id="e-reg-name" value="${esc(nm)}"/></div>
+        <div class="field"><label>메모</label><input id="e-reg-note" value="${esc(r.note)}"/></div></div>
+        <div class="form-actions"><button class="btn btn-ghost" data-role="cancel-reg">취소</button><button class="btn btn-moss" data-role="save-reg" data-id="${esc(r.id)}" data-name="${esc(nm)}">저장</button></div>`));
+    } else {
+      box.appendChild(el('div','notice-item', `<b>${esc(nm)}</b>${r.note?` <span style="color:var(--ink-soft);font-size:12px">· ${esc(r.note)}</span>`:''}
+        <div class="meta">급식소 ${nSpot} · 고양이 ${nCat} · 담당자 ${nMgr}</div>
+        <div class="item-actions"><button class="btn btn-ghost" data-role="edit-reg" data-id="${esc(r.id)}">✏️ 수정</button><button class="btn btn-coral" data-role="del-reg" data-id="${esc(r.id)}" data-name="${esc(nm)}">🗑 삭제</button></div>`));
+    }
+  });
+  j.appendChild(box);
+  box.addEventListener('click', e=>{
+    const role = e.target.dataset.role, id = e.target.dataset.id, nm = e.target.dataset.name;
+    if(role==='edit-reg'){ state.editRegionId = id; renderJournal(); }
+    else if(role==='cancel-reg'){ state.editRegionId = null; renderJournal(); }
+    else if(role==='save-reg'){
+      const nn = $('#e-reg-name').value.trim(); if(!nn) return alert('지역 이름을 입력해주세요.');
+      if(list.some(x=>String(x.id)!==id && String(x.name)===nn)) return alert('같은 이름의 지역이 이미 있어요.');
+      state.editRegionId = null;
+      const note = $('#e-reg-note').value.trim();
+      if(nn!==nm && state.profile.region===nm){ state.profile.region = nn; savePersonal('member-profile', state.profile); regionSig=''; }
+      (async ()=>{
+        if(nn!==nm) await mutate({ action:'renameRegion', from:nm, to:nn });
+        await mutate({ action:'update', sheet:'Regions', id, fields:{ name:nn, note } });
+      })();
+    }
+    else if(role==='del-reg'){
+      const used = all.some(x=>String(x.region)===nm) || (D.managers||[]).some(x=>String(x.region)===nm) || (D.cats||[]).some(c=>String(c.region)===nm);
+      if(used) return alert(`'${nm}' 지역에 급식소·고양이·담당자가 남아 있어요.\n먼저 다른 지역으로 옮기거나 지역 미지정으로 바꾼 뒤 삭제해 주세요.`);
+      if(confirm(`'${nm}' 지역을 삭제할까요?`)) mutate({ action:'delete', sheet:'Regions', id });
+    }
+  });
+  const form = el('div','form');
+  form.innerHTML = `<div class="form-title">➕ 지역 등록</div>
+    <div class="fgrid">
+      <div class="field"><label>지역 이름</label><input id="f-reg-name" placeholder="예: 대구 아파트, 광명 주택"/></div>
+      <div class="field"><label>메모 (선택)</label><input id="f-reg-note" placeholder="예: 달서구 ○○아파트 단지"/></div>
+    </div>
+    <div class="form-actions"><button class="btn btn-moss" id="f-reg-submit">지역 등록</button></div>`;
+  j.appendChild(form);
+  $('#f-reg-submit').onclick = ()=>{
+    const name = $('#f-reg-name').value.trim(); if(!name) return alert('지역 이름을 입력해주세요.');
+    if(list.some(x=>String(x.name)===name)) return alert('같은 이름의 지역이 이미 있어요.');
+    mutate({ action:'append', sheet:'Regions', row:{ name, note:$('#f-reg-note').value.trim() } });
+  };
+}
 function renderManagerRegistry(j){
   if(!can('managerRegistry')) return;
   const D = state.data, list = D.managers || [];
@@ -1475,11 +1614,12 @@ function renderManagerRegistry(j){
         box.appendChild(el('div','notice-item', `<div class="fgrid">
             <div class="field"><label>이름</label><input id="e-mgr-name" value="${esc(m.name)}"/></div>
             <div class="field"><label>역할</label><select id="e-mgr-role">${ROLE_LIST_ROLES.map(r=>`<option ${r===m.role?'selected':''}>${r}</option>`).join('')}</select></div>
+            <div class="field"><label>지역</label><select id="e-mgr-region">${regionOptionsHTML(String(m.region||''), {common:'지역 미지정'})}</select></div>
             <div class="field"><label>담당 구역</label><input id="e-mgr-zone" list="mgr-zones" value="${esc(m.zone)}" placeholder="예: 101동 구역"/></div>
           </div>
           <div class="form-actions"><button class="btn btn-ghost" data-role="cancel-mgr">취소</button><button class="btn btn-moss" data-role="save-mgr" data-id="${esc(m.id)}">저장</button></div>`));
       } else {
-        box.appendChild(el('div','notice-item', `<b>${esc(m.name)}</b>${m.zone?` <span style="color:var(--ink-soft);font-size:12px">· 📍 ${esc(m.zone)}</span>`:' <span style="color:var(--ink-soft);font-size:12px">· 담당 구역 미지정</span>'}
+        box.appendChild(el('div','notice-item', `<b>${esc(m.name)}</b>${m.region?` <span class="badge badge-ink">${esc(m.region)}</span>`:''}${m.zone?` <span style="color:var(--ink-soft);font-size:12px">· 📍 ${esc(m.zone)}</span>`:' <span style="color:var(--ink-soft);font-size:12px">· 담당 구역 미지정</span>'}
           <div class="item-actions"><button class="btn btn-ghost" data-role="edit-mgr" data-id="${esc(m.id)}">✏️ 수정</button><button class="btn btn-coral" data-role="del-mgr" data-id="${esc(m.id)}">🗑 삭제</button></div>`));
       }
     });
@@ -1494,7 +1634,7 @@ function renderManagerRegistry(j){
       const r = $('#e-mgr-role').value;
       if(list.some(x=>String(x.id)!==id && String(x.name)===name && String(x.role)===r)) return alert('같은 역할에 같은 이름이 이미 있어요.');
       state.editManagerId = null;
-      mutate({ action:'update', sheet:'Managers', id, fields:{ name, role:r, zone:$('#e-mgr-zone').value.trim() } });
+      mutate({ action:'update', sheet:'Managers', id, fields:{ name, role:r, region:$('#e-mgr-region').value, zone:$('#e-mgr-zone').value.trim() } });
     }
     else if(role==='del-mgr'){
       const m = list.find(x=>String(x.id)===id);
@@ -1506,6 +1646,7 @@ function renderManagerRegistry(j){
     <div class="fgrid">
       <div class="field"><label>이름</label><input id="f-mgr-name" placeholder="예: 김서연"/></div>
       <div class="field"><label>역할</label><select id="f-mgr-role">${ROLE_LIST_ROLES.map(r=>`<option>${r}</option>`).join('')}</select></div>
+      <div class="field"><label>지역</label><select id="f-mgr-region">${regionOptionsHTML(defaultRegion(), {common:'지역 미지정'})}</select></div>
       <div class="field"><label>담당 구역</label><input id="f-mgr-zone" list="mgr-zones" placeholder="예: 101동 구역 (목록에서 고르거나 직접 입력)"/></div>
     </div>
     <datalist id="mgr-zones">${[...new Set((D.spots||[]).map(x=>String(x.zone||'').trim()).filter(Boolean))].map(z=>`<option value="${esc(z)}">`).join('')}</datalist>
@@ -1515,12 +1656,12 @@ function renderManagerRegistry(j){
     const name = $('#f-mgr-name').value.trim(); if(!name) return alert('이름을 입력해주세요.');
     const r = $('#f-mgr-role').value;
     if(list.some(x=>String(x.name)===name && String(x.role)===r)) return alert('같은 역할에 같은 이름이 이미 있어요.');
-    mutate({ action:'append', sheet:'Managers', row:{ name, role:r, zone:$('#f-mgr-zone').value.trim() } });
+    mutate({ action:'append', sheet:'Managers', row:{ name, role:r, region:$('#f-mgr-region').value, zone:$('#f-mgr-zone').value.trim() } });
   };
 }
 
 function renderCommunity(j){
-  const D = state.data;
+  const D = scoped();
   const canEdit = can('recordEdit');
   panelHead(j,'커뮤니티 · 알림','물품 재고, 공지사항, 주민 피드백을 한 곳에서 관리합니다.');
 
@@ -1541,7 +1682,7 @@ function renderCommunity(j){
         </div>
         <div class="form-actions"><button class="btn btn-ghost" data-role="cancel-sup">취소</button><button class="btn btn-moss" data-role="save-sup" data-id="${esc(s.id)}">저장</button></div>`;
     } else {
-      card.innerHTML = `<div class="rowline" style="margin-top:0"><h4>${esc(s.name)}</h4><span class="badge badge-ink">${qty} / ${max}</span></div>
+      card.innerHTML = `<div class="rowline" style="margin-top:0"><h4>${esc(s.name)}</h4>${regionNames().length?`<span class="badge badge-ink">${esc(s.region||'공통')}</span>`:''}<span class="badge badge-ink">${qty} / ${max}</span></div>
         <div class="progress ${pct<=30?'low':''}"><div style="width:${pct}%"></div></div>
         ${pct<=30 ? '<div class="rowline"><span style="color:var(--coral)">재고가 부족해요</span></div>' : ''}
         ${canEdit ? `<div class="item-actions">
@@ -1576,12 +1717,13 @@ function renderCommunity(j){
         <div class="field"><label>물품 이름</label><input id="f-sup-name" placeholder="예: 습식 캔"/></div>
         <div class="field"><label>현재 수량</label><input id="f-sup-qty" type="number" min="0" inputmode="numeric" value="0"/></div>
         <div class="field"><label>기준(최대) 수량</label><input id="f-sup-max" type="number" min="1" inputmode="numeric" value="10"/></div>
+        ${regionNames().length ? `<div class="field"><label>지역</label><select id="f-sup-region">${regionOptionsHTML(defaultRegion(), {common:'공통 (모든 지역)'})}</select></div>` : ''}
       </div>
       <div class="form-actions"><button class="btn btn-moss" id="f-sup-submit">물품 추가</button></div>`;
     j.appendChild(sform);
     $('#f-sup-submit').onclick = ()=>{
       const name = $('#f-sup-name').value.trim(); if(!name) return alert('물품 이름을 입력해주세요.');
-      mutate({ action:'append', sheet:'Supplies', row:{ name, qty:Math.max(0,Number($('#f-sup-qty').value)||0), max:Math.max(1,Number($('#f-sup-max').value)||1) } });
+      mutate({ action:'append', sheet:'Supplies', row:{ region:($('#f-sup-region')?$('#f-sup-region').value:''), name, qty:Math.max(0,Number($('#f-sup-qty').value)||0), max:Math.max(1,Number($('#f-sup-max').value)||1) } });
     };
   } else {
     j.appendChild(el('div','note',`📦 재고 입력·수정은 ${esc(CFG.permissions.recordEdit)} 이상만 할 수 있어요.`));
@@ -1602,7 +1744,7 @@ function renderCommunity(j){
         <div class="field" style="margin-top:10px"><label>내용</label><textarea id="e-notice-body">${esc(n.body)}</textarea></div>
         <div class="form-actions"><button class="btn btn-ghost" data-role="cancel-notice">취소</button><button class="btn btn-moss" data-role="save-notice" data-id="${esc(n.id)}">저장</button></div>`));
     } else {
-      notices.appendChild(el('div','notice-item', `<b>${esc(n.title)}</b><p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);white-space:pre-wrap">${esc(n.body)}</p><div class="meta">${esc(noticeDateText(n.date))} · ${esc(n.author)}</div>
+      notices.appendChild(el('div','notice-item', `<b>${esc(n.title)}</b><p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);white-space:pre-wrap">${esc(n.body)}</p><div class="meta">${esc(noticeDateText(n.date))} · ${esc(n.author)}${regionNames().length?' · '+esc(n.region||'공통'):''}</div>
         ${canEdit ? `<div class="item-actions"><button class="btn btn-ghost" data-role="edit-notice" data-id="${esc(n.id)}">✏️ 수정</button><button class="btn btn-coral" data-role="del-notice" data-id="${esc(n.id)}">🗑 삭제</button></div>` : ''}`));
     }
   });
@@ -1627,6 +1769,7 @@ function renderCommunity(j){
     <div class="fgrid">
       <div class="field"><label>제목</label><input id="f-notice-title" placeholder="공지 제목"/></div>
       <div class="field"><label>작성자</label><input id="f-notice-author" value="${esc(whoAmI())}"/></div>
+      ${regionNames().length ? `<div class="field"><label>지역</label><select id="f-notice-region">${regionOptionsHTML(defaultRegion(), {common:'공통 (모든 지역)'})}</select></div>` : ''}
     </div>
     <div class="field" style="margin-top:10px"><label>내용</label><textarea id="f-notice-body" placeholder="공지 내용"></textarea></div>
     <div class="form-actions"><button class="btn btn-moss" id="f-notice-submit">공지 등록</button></div>
@@ -1634,9 +1777,10 @@ function renderCommunity(j){
   j.appendChild(nform);
   $('#f-notice-submit').onclick = ()=>{
     const title = $('#f-notice-title').value.trim(); if(!title) return;
-    mutate({ action:'append', sheet:'Notices', row:{ title, body:$('#f-notice-body').value, author:$('#f-notice-author').value||'운영자', date:todayYMD() } });
+    mutate({ action:'append', sheet:'Notices', row:{ region:($('#f-notice-region')?$('#f-notice-region').value:''), title, body:$('#f-notice-body').value, author:$('#f-notice-author').value||'운영자', date:todayYMD() } });
   };
 
+  renderRegionAdmin(j);
   renderManagerRegistry(j);
 
   /* ---- 피드백 ---- */
@@ -1666,7 +1810,7 @@ function renderCommunity(j){
 /* ---- 이름 칸: 일반 → 직접 입력 / 구역담당자·운영자 → 운영자가 등록한 명단에서 선택 ---- */
 const ROLE_LIST_ROLES = ['구역담당자','운영자'];
 function registeredNames(role){
-  return ((state.data && state.data.managers) || []).filter(m=>String(m.role)===role).map(m=>String(m.name));
+  return ((state.data && state.data.managers) || []).filter(m=>String(m.role)===role && inRegionOrCommon(m.region)).map(m=>String(m.name));
 }
 function myZone(){
   const m = ((state.data && state.data.managers) || []).find(x=>String(x.role)===state.profile.role && String(x.name)===String(state.profile.name||''));
@@ -1688,7 +1832,12 @@ function updateNameField(force){
   if(listMode){
     const sel = document.createElement('select'); sel.id = 'member-name'; sel.setAttribute('aria-label','이름 선택');
     sel.innerHTML = `<option value="">이름 선택</option>` + names.map(n=>`<option value="${esc(n)}" ${n===state.profile.name?'selected':''}>${esc(n)}</option>`).join('');
-    sel.addEventListener('change', ()=>{ state.profile.name = sel.value; savePersonal('member-profile', state.profile); nameFieldSig = ''; renderJournal(); });
+    sel.addEventListener('change', ()=>{
+      state.profile.name = sel.value;
+      const mm = ((state.data&&state.data.managers)||[]).find(x=>String(x.role)===role && String(x.name)===sel.value);
+      if(mm && mm.region && role==='구역담당자' && !curRegion()){ state.profile.region = String(mm.region); regionSig=''; }
+      savePersonal('member-profile', state.profile); nameFieldSig = ''; renderJournal();
+    });
     box.appendChild(sel);
   } else {
     const inp = document.createElement('input'); inp.id = 'member-name'; inp.style.width = '120px';
@@ -1702,8 +1851,10 @@ let memberBarWired = false;
 function wireMemberBar(){
   const roleSelect = $('#member-role');
   roleSelect.value = state.profile.role || '일반';
+  updateRegionSelect();
   updateNameField(true);
   if(memberBarWired) return; memberBarWired = true;
+  $('#member-region').addEventListener('change', e=>{ state.profile.region = e.target.value; savePersonal('member-profile', state.profile); regionSig=''; nameFieldSig=''; updateNameField(true); renderJournal(); });
   roleSelect.addEventListener('change', ()=>{ state.profile.role = roleSelect.value; savePersonal('member-profile', state.profile); updateNameField(true); renderJournal(); });
   $('#refreshBtn').addEventListener('click', async ()=>{
     setSyncStatus('busy');
@@ -1764,7 +1915,7 @@ async function init(){
   CFG_LOADED = await loadConfig();
   applyConfigText();
   await initTheme();
-  state.profile = await loadPersonal('member-profile', {name:'', role:'일반'});
+  state.profile = await loadPersonal('member-profile', {name:'', role:'일반', region:''});
   // 이전 버전 역할 이름 마이그레이션 (일반회원→일반, 구역담당→구역담당자, 운영진→운영자)
   const ROLE_MIGRATE = { '일반회원':'일반', '구역담당':'구역담당자', '운영진':'운영자' };
   if(ROLE_MIGRATE[state.profile.role]) state.profile.role = ROLE_MIGRATE[state.profile.role];
