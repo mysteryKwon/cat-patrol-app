@@ -287,9 +287,9 @@
 <script>
 /* ============================= VERSION ============================= */
 // 코드를 수정할 때마다 이 값을 올려주세요. 화면 상단/하단에 자동으로 표시됩니다.
-const APP_VERSION = 'v2.9.1';
+const APP_VERSION = 'v2.9.3';
 const APP_VERSION_DATE = '2026-12-23';
-const APP_VERSION_NOTE = '서버 연결 주소 변경은 이름이 있는 운영자만 가능';
+const APP_VERSION_NOTE = '일반 역할과 이름을 선택하지 않은 담당자는 보기 전용 (민원·피드백은 누구나 작성 가능)';
 
 /* ============================= THEME (다크모드 / 화이트모드) ============================= */
 function applyTheme(mode){
@@ -422,6 +422,10 @@ const CONFIG_DEFAULT = {
 let CFG = JSON.parse(JSON.stringify(CONFIG_DEFAULT));
 let CFG_LOADED = false;
 function can(key){ return roleAtLeast(state.profile.role, CFG.permissions[key]); }
+/* 기록·등록·수정·삭제는 '일반'이 아닌 역할이면서 이름이 있을 때만. 그 외에는 보기 전용 */
+function canWrite(){ return roleAtLeast(state.profile.role, '구역담당자') && !!String(state.profile.name||'').trim(); }
+function canDo(key){ return canWrite() && can(key); }
+function viewOnlyReason(){ return roleAtLeast(state.profile.role, '구역담당자') ? '위에서 이름을 선택하면 기록할 수 있어요.' : '일반은 볼 수만 있고, 민원·피드백은 커뮤니티에서 남길 수 있어요.'; }
 async function loadConfig(){
   try{
     const r = await fetch('config.json', { cache:'no-store' });
@@ -513,6 +517,8 @@ async function explainSaveError(e, payload){
   return t;
 }
 async function mutate(payload){
+  const isFeedback = payload && payload.action==='append' && payload.sheet==='Feedback';   // 민원·피드백 작성은 누구나 가능
+  if(!canWrite() && !isFeedback){ alert('👀 보기 전용이에요. ' + viewOnlyReason()); renderJournal(); return; }
   if(payload && (payload.sheet === 'Managers' || payload.sheet === 'Regions' || payload.action === 'renameRegion') && state.data && state.data.meta && Number(state.data.meta.version) < 8){
     alert('연결된 서버(Code.gs)가 아직 예전 버전(v' + state.data.meta.version + ')이라 지역·명단을 저장할 수 없어요.\nApps Script에서 새 Code.gs 저장 → [배포 관리] → 새 버전으로 배포한 뒤, 앱을 두 번 새로고침해 주세요.');
     return;
@@ -766,6 +772,9 @@ function renderTabs(){
 }
 /* ============================= JOURNAL ROUTER ============================= */
 function renderJournal(){
+  updateRegionSelect();
+  updateNameField(false);   // 명단이 바뀌었을 수 있으니 이름 칸부터 갱신
+  if(!canWrite()){ ['editingCatId','markDeadId','markMissingId','markAdoptId','editLogId','editSupplyId','editNoticeId','editManagerId','editRegionId'].forEach(k=>{ state[k] = null; }); }
   const j = $('#journal'); j.innerHTML = '';
   if(state.tab!=='settings') renderCtxBar(j);
   if(state.tab==='spots') renderSpots(j);
@@ -775,15 +784,13 @@ function renderJournal(){
   else if(state.tab==='settings') renderSettings(j);
   renderTabs();
   renderBanner();
-  updateRegionSelect();
-  updateNameField(false);   // 명단이 바뀌었을 수 있으니 이름 칸 갱신
   renderStats();
 }
 function renderCtxBarOnly(){ const old = document.querySelector('#journal .ctxbar'); if(!old) return; const tmp = el('div',''); renderCtxBar(tmp); old.replaceWith(tmp.firstChild); }
 function renderCtxBar(j){
   const g = curRegion(), role = state.profile.role||'일반', nm = String(state.profile.name||'').trim();
   const bar = el('div','ctxbar');
-  bar.innerHTML = `<span class="chip ${g?'':'warn'}">🏘️ ${esc(regionLabel(g))}</span><span class="chip">👤 ${esc(role)}${nm?' · '+esc(nm):''}</span>${myZone()?`<span class="chip">📍 ${esc(myZone())}</span>`:''}${(!g && regionNames().length)?'<span style="color:var(--ink-soft)">새 항목에 지역이 붙지 않아요. 지역을 고르면 편해요.</span>':''}`;
+  bar.innerHTML = `<span class="chip ${g?'':'warn'}">🏘️ ${esc(regionLabel(g))}</span><span class="chip">👤 ${esc(role)}${nm?' · '+esc(nm):''}</span>${myZone()?`<span class="chip">📍 ${esc(myZone())}</span>`:''}${!canWrite()?`<span class="chip warn">👀 보기 전용</span><span style="color:var(--ink-soft)">${viewOnlyReason()}</span>`:(!g && regionNames().length)?'<span style="color:var(--ink-soft)">새 항목에 지역이 붙지 않아요. 지역을 고르면 편해요.</span>':''}`;
   j.appendChild(bar);
 }
 /* 서버 연결 주소 변경: '운영자' 역할이면서 이름이 있을 때만 */
@@ -839,6 +846,7 @@ function getFeedView(){
   return state.feedView;
 }
 function renderSpots(j){
+  const W = canWrite(), dis = W ? '' : 'disabled';
   const D = scoped();
   const idx = feedIndex(D), today = todayYMD();
   panelHead(j,'급식소 관리','오늘의 급식 상태는 날짜가 바뀌면 자동으로 새로 시작되고, 지난 기록은 아래 "급식 현황"에서 월·일별로 볼 수 있어요.');
@@ -867,19 +875,19 @@ function renderSpots(j){
       <div class="rowline"><span>📍 ${esc(state.adminMode? s.detail : s.zone)}</span></div>
       <div class="rowline"><span>담당 ${esc(s.manager)}</span></div>` : ''}
       <div class="chk-row">
-        <label><input type="checkbox" data-role="food" data-id="${esc(s.id)}" ${rec&&b(rec.food)?'checked':''}/> 사료 충분</label>
-        <label><input type="checkbox" data-role="water" data-id="${esc(s.id)}" ${rec&&b(rec.water)?'checked':''}/> 물 충분</label>
-        <label><input type="checkbox" data-role="clean" data-id="${esc(s.id)}" ${rec&&b(rec.clean)?'checked':''}/> 주변 청소완료</label>
+        <label><input type="checkbox" data-role="food" data-id="${esc(s.id)}" ${rec&&b(rec.food)?'checked':''} ${dis}/> 사료 충분</label>
+        <label><input type="checkbox" data-role="water" data-id="${esc(s.id)}" ${rec&&b(rec.water)?'checked':''} ${dis}/> 물 충분</label>
+        <label><input type="checkbox" data-role="clean" data-id="${esc(s.id)}" ${rec&&b(rec.clean)?'checked':''} ${dis}/> 주변 청소완료</label>
       </div>
-      ${can('spotRegister') && regionNames().length ? `<div class="rowline"><span>지역 <select data-role="spot-region" data-id="${esc(s.id)}" aria-label="급식소 지역">${regionOptionsHTML(String(s.region||''), {none:true})}</select></span></div>` : ''}
+      ${canDo('spotRegister') && regionNames().length ? `<div class="rowline"><span>지역 <select data-role="spot-region" data-id="${esc(s.id)}" aria-label="급식소 지역">${regionOptionsHTML(String(s.region||''), {none:true})}</select></span></div>` : ''}
       ${rec && (rec.by||rec.time) ? `<div class="rowline"><span>최근 기록: ${esc(rec.by||'')} ${esc(rec.time||'')}</span></div>` : ''}
       <div class="feed-photo">
-        ${feedPhotoList(rec).map(p=>`<span class="thumb-wrap"><img class="feed-thumb zoomable" src="${esc(p.src)}" alt="오늘 급식 사진" loading="lazy"><button class="thumb-x" data-role="feed-photo-del" data-id="${esc(s.id)}" data-slot="${p.slot}" aria-label="사진 삭제">×</button></span>`).join('')}
-        ${feedPhotoList(rec).length < 3
+        ${feedPhotoList(rec).map(p=>`<span class="thumb-wrap"><img class="feed-thumb zoomable" src="${esc(p.src)}" alt="오늘 급식 사진" loading="lazy">${W?`<button class="thumb-x" data-role="feed-photo-del" data-id="${esc(s.id)}" data-slot="${p.slot}" aria-label="사진 삭제">×</button>`:''}</span>`).join('')}
+        ${!W ? '' : feedPhotoList(rec).length < 3
           ? `<span class="btn btn-ghost file-btn">📷 급식 사진 추가 (${feedPhotoList(rec).length}/3)<input type="file" accept="image/*" multiple data-role="feed-photo" data-id="${esc(s.id)}" aria-label="급식 사진"/></span>`
           : `<span class="rowline">사진 3/3 (가득 참)</span>`}
       </div>
-      <div style="margin-top:10px"><button class="btn btn-amber" data-role="feed" data-id="${esc(s.id)}">${fed?'급식 완료 취소':'✔ 오늘 급식 완료 체크'}</button></div>
+      ${W?`<div style="margin-top:10px"><button class="btn btn-amber" data-role="feed" data-id="${esc(s.id)}">${fed?'급식 완료 취소':'✔ 오늘 급식 완료 체크'}</button></div>`:''}
     `;
     grid.appendChild(c);
   });
@@ -923,7 +931,7 @@ function renderSpots(j){
   drawFeedHistory(hist);
 
   j.appendChild(el('div','divider'));
-  if(can('spotRegister')){
+  if(canDo('spotRegister')){
     const form = el('div','form');
     form.innerHTML = `
       <div class="form-title">➕ 새 급식소 등록${curRegion()&&curRegion()!==NO_REGION?` <span style="font-weight:400;color:var(--ink-soft)">· ${esc(curRegion())}</span>`:''}</div>
@@ -942,7 +950,7 @@ function renderSpots(j){
       mutate({ action:'append', sheet:'Spots', row:{ region:($('#f-spot-region')?$('#f-spot-region').value:''), name, zone:$('#f-spot-zone').value||'미지정 구역', manager:$('#f-spot-manager').value||'미배정',
         detail:$('#f-spot-detail').value||'상세 위치 미입력', food:'', water:'', clean:false, fedToday:false } });
     };
-  } else {
+  } else if(!can('spotRegister')){
     j.appendChild(el('div','note', `➕ 새 급식소 등록은 ${esc(CFG.permissions.spotRegister)} 이상만 할 수 있어요. 등록이 필요하면 구역담당자나 운영자에게 요청해주세요.`));
   }
 }
@@ -1210,7 +1218,7 @@ function familyBoxHTML(c, cats){
 
 function renderCats(j){
   const D = scoped();
-  const canManage = can('catManage');
+  const canManage = canDo('catManage');
   panelHead(j,'고양이 프로필','사진·연령·성별, TNR(귀 컷팅) 여부와 TNR 일정, 자주 출몰하는 급식소를 관리합니다.');
 
   const living = D.cats.filter(c=>!isGone(c) && !isMissing(c) && !isAdopted(c));
@@ -1467,7 +1475,7 @@ function renderCats(j){
         ...readFamilyFields('f'),
       }});
     };
-  } else {
+  } else if(!can('catManage')){
     j.appendChild(el('div','note', `➕ 새 고양이 등록, 정보·TNR 일정 수정·삭제는 ${esc(CFG.permissions.catManage)} 이상만 할 수 있어요. 필요하면 구역담당자나 운영자에게 요청해주세요.`));
   }
 
@@ -1519,7 +1527,7 @@ function logItemHTML(e, canEdit, D){
 }
 function renderLogs(j){
   const D = scoped(), lv = getLogView(), today = todayYMD();
-  const canEdit = can('recordEdit');
+  const canEdit = canDo('recordEdit');
   panelHead(j,'활동·건강일지','매일의 급식 기록과 건강 특이사항을 남겨 다음 담당자와 공유합니다. 월별·일별로 나눠 볼 수 있어요.');
 
   const entries = D.logs.map(l=>({ l, ...logParts(l.date) }));
@@ -1599,6 +1607,7 @@ function renderLogs(j){
   const dayInput = head.querySelector('#lv-day');
   if(dayInput) dayInput.onchange = ()=>{ if(/^\d{4}-\d{2}-\d{2}$/.test(dayInput.value)){ lv.day = dayInput.value; lv.month = lv.day.slice(0,7); } renderJournal(); };
 
+  if(!canWrite()) return;
   j.appendChild(el('div','divider'));
   const form = el('div','form');
   form.innerHTML = `
@@ -1765,7 +1774,7 @@ function renderManagerRegistry(j){
 
 function renderCommunity(j){
   const D = scoped();
-  const canEdit = can('recordEdit');
+  const canEdit = canDo('recordEdit');
   panelHead(j,'커뮤니티 · 알림','물품 재고, 공지사항, 주민 피드백을 한 곳에서 관리합니다.');
 
   /* ---- 재고 ---- */
@@ -1828,7 +1837,7 @@ function renderCommunity(j){
       const name = $('#f-sup-name').value.trim(); if(!name) return alert('물품 이름을 입력해주세요.');
       mutate({ action:'append', sheet:'Supplies', row:{ region:($('#f-sup-region')?$('#f-sup-region').value:''), name, qty:Math.max(0,Number($('#f-sup-qty').value)||0), max:Math.max(1,Number($('#f-sup-max').value)||1) } });
     };
-  } else {
+  } else if(!can('recordEdit')){
     j.appendChild(el('div','note',`📦 재고 입력·수정은 ${esc(CFG.permissions.recordEdit)} 이상만 할 수 있어요.`));
   }
 
@@ -1866,6 +1875,7 @@ function renderCommunity(j){
     }
   });
 
+  if(canWrite()){
   const nform = el('div','form');
   nform.innerHTML = `
     <div class="form-title">➕ 공지 작성 ${state.profile.role!=='운영자'?'<span style="font-weight:400;color:var(--ink-soft)">(운영자 권장)</span>':''}</div>
@@ -1883,10 +1893,13 @@ function renderCommunity(j){
     mutate({ action:'append', sheet:'Notices', row:{ region:($('#f-notice-region')?$('#f-notice-region').value:''), title, body:$('#f-notice-body').value, author:$('#f-notice-author').value||'운영자', date:todayYMD() } });
   };
 
+  }
+
   /* ---- 피드백 ---- */
   j.appendChild(el('div','divider'));
   j.appendChild(el('div','form-title','💬 주민 민원·피드백'));
   const fb = el('div','');
+  if(!D.feedback.length) fb.appendChild(el('div','empty','등록된 민원·피드백이 없어요.'));
   D.feedback.slice().reverse().forEach(f=>{
     fb.appendChild(el('div','notice-item', `<b>${esc(f.who)}</b><p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);white-space:pre-wrap">${esc(f.body)}</p><div class="meta">${esc(noticeDateText(f.date))}</div>`));
   });
@@ -1943,7 +1956,7 @@ function updateNameField(force){
     const inp = document.createElement('input'); inp.id = 'member-name'; inp.style.width = '120px';
     inp.placeholder = ROLE_LIST_ROLES.includes(role) ? '이름 (명단 미등록)' : '내 이름/닉네임';
     inp.value = state.profile.name || '';
-    inp.addEventListener('change', ()=>{ const nv = inp.value.trim(); if(nv === String(state.profile.name||'')) return; state.profile.name = nv; savePersonal('member-profile', state.profile); if(state.tab==='settings' || state.tab==='spots') renderJournal(); else renderCtxBarOnly(); });
+    inp.addEventListener('change', ()=>{ const nv = inp.value.trim(); if(nv === String(state.profile.name||'')) return; const was = canWrite(); state.profile.name = nv; savePersonal('member-profile', state.profile); if(state.tab==='settings' || state.tab==='spots' || was !== canWrite()) renderJournal(); else renderCtxBarOnly(); });
     box.appendChild(inp);
   }
 }
