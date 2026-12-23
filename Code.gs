@@ -1,5 +1,5 @@
 /**
- * 길고양이 급식관리 프로그램 - Google Sheets 백엔드 (v4 · 앱 v2.3용)
+ * 길고양이 급식관리 프로그램 - Google Sheets 백엔드 (v8 · 앱 v2.8용)
  *
  * [처음 설치]
  * 1. sheets.google.com 에서 새 스프레드시트 생성 (이름 예: "고양이순찰일지 DB")
@@ -17,33 +17,38 @@
  * 코드를 수정할 때마다 반드시 "새 버전으로 배포"를 해야 실제 서버에 반영됩니다.
  */
 
-var BACKEND_VERSION = 4;
+var BACKEND_VERSION = 8;
 
 // TnrList 시트는 v2.1부터 사용하지 않습니다 (기존 시트는 삭제하지 않고 그대로 둡니다).
-var SHEETS = ['Spots', 'Cats', 'Logs', 'Hospitals', 'Supplies', 'Notices', 'Feedback', 'Feedings'];
+var SHEETS = ['Spots', 'Cats', 'Logs', 'Hospitals', 'Supplies', 'Notices', 'Feedback', 'Feedings', 'Managers', 'Regions'];
 
 var HEADERS = {
-  Spots:     ['id', 'name', 'zone', 'detail', 'manager', 'food', 'water', 'clean', 'fedToday'],
+  Spots:     ['id', 'name', 'zone', 'detail', 'manager', 'food', 'water', 'clean', 'fedToday', 'region'],
   Cats:      ['id', 'name', 'age', 'sex', 'tnr', 'spot', 'note', 'photo', 'tnrStatus', 'tnrDate', 'tnrHospital',
-             'status', 'deathDate', 'deathNote', 'motherId', 'fatherId'], // status='사망' 이면 무지개다리 목록, motherId/fatherId = 부모 고양이 id
-  Logs:      ['id', 'date', 'spot', 'manager', 'fed', 'clean', 'note'],
+             'status', 'deathDate', 'deathNote', 'motherId', 'fatherId',
+             'missingDate', 'missingNote', 'adoptDate', 'adoptNote', 'region'], // status='사망'→무지개다리, '행방불명'→행방불명 목록, '입양'→입양 목록, motherId/fatherId = 부모 고양이 id
+  Logs:      ['id', 'date', 'spot', 'manager', 'fed', 'clean', 'note', 'region'],
   Hospitals: ['id', 'name', 'note'],
-  Supplies:  ['id', 'name', 'qty', 'max'],
-  Notices:   ['id', 'title', 'body', 'date', 'author'],
+  Supplies:  ['id', 'name', 'qty', 'max', 'region'],
+  Notices:   ['id', 'title', 'body', 'date', 'author', 'region'],
   Feedback:  ['id', 'who', 'body', 'date'],
   // 급식 기록: 날짜 + 급식소별로 1줄. (Spots의 fedToday/food/water/clean 은 v2.2부터 사용하지 않습니다)
-  Feedings:  ['id', 'date', 'spotId', 'spot', 'fed', 'food', 'water', 'clean', 'by', 'time'],
+  // 구역담당자·운영자 명단(이름 + 담당 구역): 앱에서 역할을 고르면 여기 등록된 이름 중에서 선택합니다.
+  Managers:  ['id', 'name', 'role', 'zone', 'region'],
+  // 지역(예: 대구 아파트, 광명 주택): 급식소·고양이·일지·물품·공지·명단이 지역별로 나뉘어 관리됩니다. region 이 비어 있으면 '지역 미지정/공통'.
+  Regions:   ['id', 'name', 'note'],
+  Feedings:  ['id', 'date', 'spotId', 'spot', 'fed', 'food', 'water', 'clean', 'by', 'time', 'photo', 'photo2', 'photo3'], // 급식 사진은 최대 3장 (photo, photo2, photo3)
 };
 
 var KEY_MAP = {
   Spots: 'spots', Cats: 'cats', Logs: 'logs',
   Hospitals: 'hospitals', Supplies: 'supplies', Notices: 'notices', Feedback: 'feedback',
-  Feedings: 'feedings',
+  Feedings: 'feedings', Managers: 'managers', Regions: 'regions',
 };
 
 // 날짜·시각으로 자동변환되면 안 되는 열 (항상 일반 텍스트로 저장)
-var DATE_HEADERS = ['date', 'tnrDate', 'deathDate'];
-var TEXT_HEADERS = ['date', 'tnrDate', 'deathDate', 'time'];
+var DATE_HEADERS = ['date', 'tnrDate', 'deathDate', 'missingDate', 'adoptDate'];
+var TEXT_HEADERS = ['date', 'tnrDate', 'deathDate', 'missingDate', 'adoptDate', 'time'];
 
 // 구글시트 한 칸의 글자 수 제한은 50,000자입니다. 사진(base64)이 이를 넘지 않도록 막습니다.
 var MAX_CELL_CHARS = 49000;
@@ -51,10 +56,19 @@ var MAX_CELL_CHARS = 49000;
 // 앱으로 내려보내는 급식 기록은 최근 18개월까지만 (시트에는 전부 남아 있습니다)
 var FEEDINGS_KEEP_DAYS = 550;
 
+// 급식 사진(base64)은 용량이 커서 오늘 것만 기본 응답에 담고, 그 이전 사진은 날짜를 눌렀을 때 따로 불러옵니다.
+var FEED_PHOTO_KEEP_DAYS = 0;
+var FEED_PHOTO_COLS = ['photo', 'photo2', 'photo3'];
+
 /* ---------------- 웹 요청 진입점 ---------------- */
 
 function doGet(e) {
   try {
+    if (e && e.parameter && e.parameter.feedPhotos) {
+      var day = String(e.parameter.feedPhotos);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('날짜 형식이 올바르지 않습니다.');
+      return respond({ ok: true, data: { photos: getFeedPhotos(day) } });
+    }
     return respond({ ok: true, data: getAllData() });
   } catch (err) {
     return respond({ ok: false, error: String(err) });
@@ -66,13 +80,15 @@ function doPost(e) {
   try {
     lock.waitLock(20000); // 여러 명이 동시에 저장해도 순서대로 처리
     var body = JSON.parse(e.postData.contents);
-    if (!HEADERS[body.sheet]) throw new Error('알 수 없는 시트: ' + body.sheet);
+    if (body.action !== 'renameRegion' && !HEADERS[body.sheet]) throw new Error('알 수 없는 시트: ' + body.sheet);
     if (body.action === 'append') {
       appendRow(body.sheet, body.row || {});
     } else if (body.action === 'update') {
       updateRow(body.sheet, body.id, body.fields || {});
     } else if (body.action === 'delete') {
       deleteRow(body.sheet, body.id);
+    } else if (body.action === 'renameRegion') {
+      renameRegion(String(body.from || ''), String(body.to || ''));
     } else if (body.action === 'upsert') {
       upsertRow(body.sheet, body.keys || {}, body.fields || {});
     } else {
@@ -84,6 +100,22 @@ function doPost(e) {
   } finally {
     try { lock.releaseLock(); } catch (x) {}
   }
+}
+
+// 지역 이름 바꾸기: 지역 시트와 각 시트의 region 열을 한꺼번에 변경
+function renameRegion(from, to) {
+  if (!from || !to) throw new Error('지역 이름이 비어 있습니다.');
+  ['Regions', 'Spots', 'Cats', 'Logs', 'Supplies', 'Notices', 'Managers'].forEach(function (name) {
+    var sheet = getSheet(name);
+    var headers = HEADERS[name];
+    var col = headers.indexOf(name === 'Regions' ? 'name' : 'region');
+    var last = sheet.getLastRow();
+    if (col === -1 || last < 2) return;
+    var vals = sheet.getRange(2, col + 1, last - 1, 1).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][0]) === from) sheet.getRange(i + 2, col + 1).setValue(to);
+    }
+  });
 }
 
 function respond(obj) {
@@ -274,8 +306,25 @@ function getAllData() {
   SHEETS.forEach(function (name) { out[KEY_MAP[name]] = getSheetData(name); });
   var cutoff = Utilities.formatDate(new Date(new Date().getTime() - FEEDINGS_KEEP_DAYS * 86400000),
     SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
-  out.feedings = out.feedings.filter(function (r) { return String(r.date) >= cutoff; });
+  var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  var photoFrom = Utilities.formatDate(new Date(new Date().getTime() - FEED_PHOTO_KEEP_DAYS * 86400000), tz, 'yyyy-MM-dd');
+  out.feedings = out.feedings.filter(function (r) { return String(r.date) >= cutoff; }).map(function (r) {
+    r.hasPhoto = FEED_PHOTO_COLS.some(function (k) { return !!r[k]; });
+    if (String(r.date) < photoFrom) FEED_PHOTO_COLS.forEach(function (k) { r[k] = ''; });
+    return r;
+  });
   out.meta = { version: BACKEND_VERSION };
+  return out;
+}
+
+// 특정 날짜의 급식 사진들 → { 급식소id: [사진1, 사진2, 사진3] }
+function getFeedPhotos(day) {
+  var out = {};
+  getSheetData('Feedings').forEach(function (r) {
+    if (String(r.date) !== String(day)) return;
+    var list = FEED_PHOTO_COLS.map(function (k) { return r[k] || ''; });
+    if (list.some(function (p) { return !!p; })) out[r.spotId] = list;
+  });
   return out;
 }
 
