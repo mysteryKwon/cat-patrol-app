@@ -88,6 +88,28 @@
   .tab.active{color:var(--ink);background:var(--paper);border-color:var(--paper);top:0 !important;box-shadow:0 -6px 18px rgba(0,0,0,.25);}
   .tab:not(.active):hover{color:var(--cream);border-color:rgba(243,239,227,0.3);}
 
+  /* 메뉴 탭 하단 고정 (설정에서 위/아래 선택) */
+  body.tabs-bottom .wrap{padding-bottom:104px;}
+  body.tabs-bottom .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:50;margin:0;gap:0;overflow:visible;
+    background:var(--chrome-panel-bg);border-top:1px solid var(--line);box-shadow:0 -6px 22px rgba(0,0,0,.28);
+    padding:0 max(6px,calc((100vw - 1180px)/2)) env(safe-area-inset-bottom);backdrop-filter:blur(8px);}
+  body.tabs-bottom .tab{flex:1 1 0;min-width:0;flex-direction:column;gap:2px;justify-content:center;border:none;border-radius:0;
+    padding:8px 2px 9px;top:0 !important;font-size:11.5px;background:transparent;box-shadow:none;border-top:3px solid transparent;}
+  body.tabs-bottom .tab .ic{font-size:20px;line-height:1.1;}
+  body.tabs-bottom .tab.active{background:transparent;color:var(--amber);border-top-color:var(--amber);box-shadow:none;}
+  body.tabs-bottom .journal{border-radius:10px;}
+  .tab .tbadge{position:absolute;top:4px;right:calc(50% - 22px);background:var(--coral,#d9604c);color:#fff;border-radius:10px;font-size:10px;line-height:1;padding:3px 5px;font-family:var(--font-mono);}
+  body:not(.tabs-bottom) .tab .tbadge{position:static;margin-left:2px;}
+  body:not(.tabs-bottom) .tab .tlabel-short{display:none;} body.tabs-bottom .tab .tlabel-full{display:none;}
+  .ctxbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-6px 0 16px;font-size:12px;}
+  .ctxbar .chip{background:var(--paper-dim);color:var(--ink);border-radius:999px;padding:4px 10px;font-weight:700;}
+  .ctxbar .chip.warn{background:rgba(227,168,87,.22);}
+  .set-sec{margin-bottom:6px;}
+  .set-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap;}
+  .set-row:last-child{border-bottom:none;} .set-row .k{font-weight:700;} .set-row .d{font-size:12px;color:var(--ink-soft);}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;}
+  .seg button{background:transparent;color:var(--ink);border:none;padding:8px 14px;font:inherit;cursor:pointer;}
+  .seg button.on{background:var(--moss,#7b9170);color:#fff;font-weight:700;}
   .journal{background:var(--paper);color:var(--ink);border-radius:0 10px 10px 10px;padding:26px 26px 30px;
     box-shadow:var(--journal-shadow);position:relative;transition:background .2s ease,box-shadow .2s ease;}
   .journal::before{content:"";position:absolute;left:0;top:0;bottom:0;width:46px;
@@ -244,7 +266,6 @@
         </select>
         <span id="nameField"></span><span id="zoneTag" class="version-tag" style="font-size:11.5px"></span>
         <span style="color:var(--cream-dim)">님으로 참여 중</span>
-        <button class="link-mini" id="changeUrlBtn">연결 주소 변경</button>
       </div>
       <button class="btn-theme" id="themeToggleBtn" title="다크/화이트 모드 전환">🌙</button>
       <button class="btn-install" id="installBtn">📲 앱 설치</button>
@@ -266,9 +287,9 @@
 <script>
 /* ============================= VERSION ============================= */
 // 코드를 수정할 때마다 이 값을 올려주세요. 화면 상단/하단에 자동으로 표시됩니다.
-const APP_VERSION = 'v2.8';
-const APP_VERSION_DATE = '2026-12-22';
-const APP_VERSION_NOTE = '지역별 관리(대구 아파트·광명 주택 등): 지역 선택, 지역별 급식소·고양이·일지·물품·공지·명단';
+const APP_VERSION = 'v2.9';
+const APP_VERSION_DATE = '2026-12-23';
+const APP_VERSION_NOTE = '설정 탭 추가(지역·담당자 등록 이동), 메뉴 탭 하단 고정, 이름 선택 후 등록, 현재 작업 구분 표시';
 
 /* ============================= THEME (다크모드 / 화이트모드) ============================= */
 function applyTheme(mode){
@@ -512,6 +533,8 @@ async function mutate(payload){
 
 /* ============================= STATS ============================= */
 function renderStats(){
+  const _sw = document.getElementById('statsStrip'); if(_sw) _sw.style.display = state.tab==='settings' ? 'none' : '';
+  if(state.tab==='settings'){ const rs=document.getElementById('regionStrip'); if(rs) rs.innerHTML=''; return; }
   const D = scoped();
   const totalSpots = D.spots.length;
   const fidx = feedIndex(D), tday = todayYMD();
@@ -706,14 +729,34 @@ const TABS = [
   {key:'spots', label:'급식소 관리', icon:'📍'},
   {key:'cats', label:'고양이 프로필', icon:'🐈'},
   {key:'logs', label:'활동·건강일지', icon:'📓'},
-  {key:'community', label:'커뮤니티·알림', icon:'📣'},
+  {key:'community', label:'커뮤니티·알림', short:'커뮤니티', icon:'📣'},
+  {key:'settings', label:'설정', short:'설정', icon:'⚙️'},
 ];
+TABS[0].short='급식소'; TABS[1].short='고양이'; TABS[2].short='일지';
+function tabBadge(key){
+  if(key!=='spots' || !state.data) return 0;
+  try{
+    const D = scoped(), fidx = feedIndex(D), t = todayYMD();
+    return D.spots.filter(x=>{ const r=feedRecOf(fidx,t,x.id); return !(r && b(r.fed)); }).length;
+  }catch(e){ return 0; }
+}
+async function setTabPos(pos){
+  state.tabPos = pos==='top' ? 'top' : 'bottom';
+  document.body.classList.toggle('tabs-bottom', state.tabPos==='bottom');
+  await savePersonal('tab-pos', state.tabPos);
+}
 function renderTabs(){
-  const bar = $('#tabbar'); bar.innerHTML = '';
-  TABS.forEach(t=>{
-    const bt = el('div','tab'+(state.tab===t.key?' active':''), `<span class="ic">${t.icon}</span>${t.label}`);
+  const bar = $('#tabbar');
+  const reuse = bar.children.length === TABS.length;   // 이미 만들어진 탭은 갈아끼우지 않고 내용만 갱신 (입력 칸에서 탭을 누를 때 클릭이 사라지는 문제 방지)
+  if(!reuse) bar.innerHTML = '';
+  TABS.forEach((t, i)=>{
+    const nb = tabBadge(t.key);
+    const html = `<span class="ic">${t.icon}</span><span class="tlabel-full">${t.label}</span><span class="tlabel-short">${t.short||t.label}</span>${nb?`<span class="tbadge" title="오늘 급식 미완료">${nb}</span>`:''}`;
+    const cls = 'tab'+(state.tab===t.key?' active':'');
+    if(reuse){ const bt = bar.children[i]; bt.className = cls; if(bt.dataset.sig !== html){ bt.innerHTML = html; bt.dataset.sig = html; } return; }
+    const bt = el('div', cls, html); bt.dataset.sig = html;
     bt.onclick = async ()=>{
-      state.tab = t.key; renderTabs();
+      state.tab = t.key; renderTabs(); window.scrollTo({top:0});
       setSyncStatus('busy');
       try{ state.data = await apiGet(); setSyncStatus('ok'); }catch(e){ setSyncStatus('err'); }
       renderJournal();
@@ -721,18 +764,66 @@ function renderTabs(){
     bar.appendChild(bt);
   });
 }
-
 /* ============================= JOURNAL ROUTER ============================= */
 function renderJournal(){
   const j = $('#journal'); j.innerHTML = '';
+  if(state.tab!=='settings') renderCtxBar(j);
   if(state.tab==='spots') renderSpots(j);
   else if(state.tab==='cats') renderCats(j);
   else if(state.tab==='logs') renderLogs(j);
   else if(state.tab==='community') renderCommunity(j);
+  else if(state.tab==='settings') renderSettings(j);
+  renderTabs();
   renderBanner();
   updateRegionSelect();
   updateNameField(false);   // 명단이 바뀌었을 수 있으니 이름 칸 갱신
   renderStats();
+}
+function renderCtxBarOnly(){ const old = document.querySelector('#journal .ctxbar'); if(!old) return; const tmp = el('div',''); renderCtxBar(tmp); old.replaceWith(tmp.firstChild); }
+function renderCtxBar(j){
+  const g = curRegion(), role = state.profile.role||'일반', nm = String(state.profile.name||'').trim();
+  const bar = el('div','ctxbar');
+  bar.innerHTML = `<span class="chip ${g?'':'warn'}">🏘️ ${esc(regionLabel(g))}</span><span class="chip">👤 ${esc(role)}${nm?' · '+esc(nm):''}</span>${myZone()?`<span class="chip">📍 ${esc(myZone())}</span>`:''}${(!g && regionNames().length)?'<span style="color:var(--ink-soft)">새 항목에 지역이 붙지 않아요. 지역을 고르면 편해요.</span>':''}`;
+  j.appendChild(bar);
+}
+function renderSettings(j){
+  panelHead(j,'설정','화면 설정, 지역·구역담당자 등록, 연결 정보를 한 곳에서 관리합니다.');
+  const sec1 = el('div','set-sec');
+  const theme = document.documentElement.getAttribute('data-theme')||'dark';
+  const ver = state.data && state.data.meta && state.data.meta.version;
+  sec1.innerHTML = `<div class="form-title">🖥️ 화면</div>
+    <div class="set-row"><div><div class="k">메뉴 탭 위치</div><div class="d">아래에 고정하면 엄지손가락으로 누르기 편해요.</div></div>
+      <div class="seg"><button data-pos="bottom" class="${state.tabPos==='bottom'?'on':''}">아래 고정</button><button data-pos="top" class="${state.tabPos==='top'?'on':''}">위쪽</button></div></div>
+    <div class="set-row"><div><div class="k">화면 모드</div><div class="d">다크 / 화이트</div></div>
+      <div class="seg"><button data-theme="dark" class="${theme==='dark'?'on':''}">🌙 다크</button><button data-theme="light" class="${theme==='light'?'on':''}">☀️ 화이트</button></div></div>`;
+  j.appendChild(sec1);
+  sec1.addEventListener('click', async e=>{
+    const t = e.target;
+    if(t.dataset.pos){ await setTabPos(t.dataset.pos); renderJournal(); }
+    if(t.dataset.theme){ applyTheme(t.dataset.theme); await savePersonal('theme-pref', t.dataset.theme); renderJournal(); }
+  });
+  const me = el('div','set-sec');
+  const nm = String(state.profile.name||'').trim();
+  me.innerHTML = `<div class="divider"></div><div class="form-title">👤 내 정보</div>
+    <div class="set-row"><div><div class="k">${esc(regionLabel(curRegion()))} · ${esc(state.profile.role||'일반')}${nm?' · '+esc(nm):''}</div><div class="d">지역·역할·이름은 화면 맨 위에서 바꿔요. 이 정보는 이 기기에만 저장돼요.</div></div>
+      <button class="btn btn-ghost" id="set-gotop">맨 위로</button></div>`;
+  j.appendChild(me);
+  $('#set-gotop').onclick = ()=>window.scrollTo({top:0,behavior:'smooth'});
+  if(can('regionManage') || can('managerRegistry')){
+    renderRegionAdmin(j);
+    renderManagerRegistry(j);
+  } else {
+    j.appendChild(el('div','divider'));
+    j.appendChild(el('div','note','🔒 지역·구역담당자 등록은 운영자만 할 수 있어요. (역할 "운영자"를 고르고 이름을 선택하세요.)'));
+  }
+  const conn = el('div','set-sec');
+  conn.innerHTML = `<div class="divider"></div><div class="form-title">🔌 연결·앱 정보</div>
+    <div class="set-row"><div><div class="k">서버 연결 주소</div><div class="d">${esc(String(API_URL||'').replace(/^(https:\/\/script\.google\.com\/macros\/s\/.{8}).*(.{6}\/exec)$/,'$1…$2'))}</div></div><button class="btn btn-ghost" id="set-url">주소 변경</button></div>
+    <div class="set-row"><div><div class="k">서버 버전</div><div class="d">${ver?('v'+esc(ver)+(Number(ver)<8?' · 업데이트 필요(Code.gs 재배포)':' · 최신')):'확인 안 됨'}</div></div><button class="btn btn-ghost" id="set-refresh">🔄 새로고침</button></div>
+    <div class="set-row"><div><div class="k">앱 버전</div><div class="d">${esc(APP_VERSION)} · ${esc(APP_VERSION_DATE)}<br>${esc(APP_VERSION_NOTE)}</div></div></div>`;
+  j.appendChild(conn);
+  $('#set-url').onclick = ()=>showSetupScreen(true);
+  $('#set-refresh').onclick = ()=>$('#refreshBtn').click();
 }
 function panelHead(j, title, desc){
   const head = el('div','panel-head');
@@ -1536,15 +1627,20 @@ function renderLogs(j){
 /* ---------------- 5. 커뮤니티 & 알림 (재고·공지 수정/삭제) ---------------- */
 function noticeDateText(v){ return toYMD(v) || (v ? String(v) : '-'); }
 /* ---------------- 구역담당자·운영자 명단 ---------------- */
+/* 지역·담당자 등록은 '운영자' 역할이면서 상단에서 이름을 선택(입력)했을 때만 */
+function regEditable(key){ return can(key) && !!String(state.profile.name||'').trim(); }
+function regLockNote(){ return el('div','note','🔒 지금은 보기만 가능해요. 운영자만 등록·수정·삭제할 수 있고, 상단에서 역할을 "운영자"로 고른 뒤 <b>이름을 선택</b>해야 해요. 누가 등록했는지 구분하기 위해서예요.'); }
 function renderRegionAdmin(j){
   if(!can('regionManage')) return;
+  const EDIT = regEditable('regionManage');
   const D = state.data, list = D.regions || [];
   j.appendChild(el('div','divider'));
   j.appendChild(el('div','form-title','🏘️ 지역 관리'));
   j.appendChild(el('div','note','지역(예: 대구 아파트, 광명 주택)을 만들면 급식소·고양이·일지·물품·공지·담당자 명단이 지역별로 나뉘어 관리돼요. 상단 지역 칸에서 지역을 고르면 그 지역만 보이고, "전체 지역"에서는 지역별 요약을 볼 수 있어요. 기존 급식소는 급식소 카드의 "지역" 칸에서 지역을 정해 주세요.'));
+  if(!EDIT) j.appendChild(regLockNote());
   const all = D.spots||[];
   const box = el('div','');
-  if(!list.length) box.appendChild(el('div','empty','아직 등록된 지역이 없어요. 아래에서 첫 지역을 만들어 보세요.'));
+  if(!list.length) box.appendChild(el('div','empty',EDIT?'아직 등록된 지역이 없어요. 아래에서 첫 지역을 만들어 보세요.':'아직 등록된 지역이 없어요.'));
   list.forEach(r=>{
     const nm = String(r.name);
     const nSpot = all.filter(x=>String(x.region)===nm).length;
@@ -1558,11 +1654,13 @@ function renderRegionAdmin(j){
     } else {
       box.appendChild(el('div','notice-item', `<b>${esc(nm)}</b>${r.note?` <span style="color:var(--ink-soft);font-size:12px">· ${esc(r.note)}</span>`:''}
         <div class="meta">급식소 ${nSpot} · 고양이 ${nCat} · 담당자 ${nMgr}</div>
-        <div class="item-actions"><button class="btn btn-ghost" data-role="edit-reg" data-id="${esc(r.id)}">✏️ 수정</button><button class="btn btn-coral" data-role="del-reg" data-id="${esc(r.id)}" data-name="${esc(nm)}">🗑 삭제</button></div>`));
+        ${EDIT?`<div class="item-actions"><button class="btn btn-ghost" data-role="edit-reg" data-id="${esc(r.id)}">✏️ 수정</button><button class="btn btn-coral" data-role="del-reg" data-id="${esc(r.id)}" data-name="${esc(nm)}">🗑 삭제</button></div>`:''}`));
     }
   });
   j.appendChild(box);
+  if(!EDIT) return;
   box.addEventListener('click', e=>{
+    if(!EDIT) return;
     const role = e.target.dataset.role, id = e.target.dataset.id, nm = e.target.dataset.name;
     if(role==='edit-reg'){ state.editRegionId = id; renderJournal(); }
     else if(role==='cancel-reg'){ state.editRegionId = null; renderJournal(); }
@@ -1599,10 +1697,12 @@ function renderRegionAdmin(j){
 }
 function renderManagerRegistry(j){
   if(!can('managerRegistry')) return;
+  const EDIT = regEditable('managerRegistry');
   const D = state.data, list = D.managers || [];
   j.appendChild(el('div','divider'));
   j.appendChild(el('div','form-title','👥 구역담당자·운영자 명단'));
   j.appendChild(el('div','note', `이름과 담당 구역을 등록하면, 구역담당자·운영자는 상단 이름 칸에서 등록된 이름만 선택할 수 있고 선택하면 담당 구역이 함께 표시돼요. 해당 역할에 등록된 이름이 없으면 직접 입력하게 되니, 먼저 본인(운영자) 이름부터 등록하세요. ※ 비밀번호가 없는 방식이라 보안 장치가 아니라 실수·혼동을 막는 용도예요.`));
+  if(!EDIT) j.appendChild(regLockNote());
   const box = el('div','');
   if(list.length===0) box.appendChild(el('div','empty','아직 등록된 이름이 없어요.'));
   ROLE_LIST_ROLES.forEach(role=>{
@@ -1620,11 +1720,12 @@ function renderManagerRegistry(j){
           <div class="form-actions"><button class="btn btn-ghost" data-role="cancel-mgr">취소</button><button class="btn btn-moss" data-role="save-mgr" data-id="${esc(m.id)}">저장</button></div>`));
       } else {
         box.appendChild(el('div','notice-item', `<b>${esc(m.name)}</b>${m.region?` <span class="badge badge-ink">${esc(m.region)}</span>`:''}${m.zone?` <span style="color:var(--ink-soft);font-size:12px">· 📍 ${esc(m.zone)}</span>`:' <span style="color:var(--ink-soft);font-size:12px">· 담당 구역 미지정</span>'}
-          <div class="item-actions"><button class="btn btn-ghost" data-role="edit-mgr" data-id="${esc(m.id)}">✏️ 수정</button><button class="btn btn-coral" data-role="del-mgr" data-id="${esc(m.id)}">🗑 삭제</button></div>`));
+          ${EDIT?`<div class="item-actions"><button class="btn btn-ghost" data-role="edit-mgr" data-id="${esc(m.id)}">✏️ 수정</button><button class="btn btn-coral" data-role="del-mgr" data-id="${esc(m.id)}">🗑 삭제</button></div>`:''}`));
       }
     });
   });
   j.appendChild(box);
+  if(!EDIT) return;
   box.addEventListener('click', e=>{
     const role = e.target.dataset.role, id = e.target.dataset.id;
     if(role==='edit-mgr'){ state.editManagerId = id; renderJournal(); }
@@ -1780,9 +1881,6 @@ function renderCommunity(j){
     mutate({ action:'append', sheet:'Notices', row:{ region:($('#f-notice-region')?$('#f-notice-region').value:''), title, body:$('#f-notice-body').value, author:$('#f-notice-author').value||'운영자', date:todayYMD() } });
   };
 
-  renderRegionAdmin(j);
-  renderManagerRegistry(j);
-
   /* ---- 피드백 ---- */
   j.appendChild(el('div','divider'));
   j.appendChild(el('div','form-title','💬 주민 민원·피드백'));
@@ -1843,7 +1941,7 @@ function updateNameField(force){
     const inp = document.createElement('input'); inp.id = 'member-name'; inp.style.width = '120px';
     inp.placeholder = ROLE_LIST_ROLES.includes(role) ? '이름 (명단 미등록)' : '내 이름/닉네임';
     inp.value = state.profile.name || '';
-    inp.addEventListener('change', ()=>{ state.profile.name = inp.value; savePersonal('member-profile', state.profile); });
+    inp.addEventListener('change', ()=>{ const nv = inp.value.trim(); if(nv === String(state.profile.name||'')) return; state.profile.name = nv; savePersonal('member-profile', state.profile); if(state.tab==='settings' || state.tab==='spots') renderJournal(); else renderCtxBarOnly(); });
     box.appendChild(inp);
   }
 }
@@ -1861,7 +1959,6 @@ function wireMemberBar(){
     try{ state.data = await apiGet(); setSyncStatus('ok'); }catch(e){ setSyncStatus('err'); }
     renderJournal();
   });
-  $('#changeUrlBtn').addEventListener('click', ()=>{ showSetupScreen(true); });
   wireInstallButton();
 }
 
@@ -1916,6 +2013,8 @@ async function init(){
   applyConfigText();
   await initTheme();
   state.profile = await loadPersonal('member-profile', {name:'', role:'일반', region:''});
+  state.tabPos = (await loadPersonal('tab-pos', 'bottom')) === 'top' ? 'top' : 'bottom';
+  document.body.classList.toggle('tabs-bottom', state.tabPos==='bottom');
   // 이전 버전 역할 이름 마이그레이션 (일반회원→일반, 구역담당→구역담당자, 운영진→운영자)
   const ROLE_MIGRATE = { '일반회원':'일반', '구역담당':'구역담당자', '운영진':'운영자' };
   if(ROLE_MIGRATE[state.profile.role]) state.profile.role = ROLE_MIGRATE[state.profile.role];
