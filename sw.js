@@ -1,6 +1,6 @@
 // 서비스워커 (v2): 앱 파일은 "네트워크 우선"으로 받아서, 새 버전을 올리면 폰에서도 곧바로 새 화면이 뜹니다.
 // 인터넷이 안 될 때만 저장해 둔 이전 화면을 보여줍니다. 급식소/일지 등 실제 데이터는 항상 Google Sheets에서 새로 불러옵니다.
-const CACHE_NAME = 'cat-patrol-shell-v12';
+const CACHE_NAME = 'cat-patrol-shell-v13';
 const SHELL_FILES = ['./', './index.html', './manifest.json', './config.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {

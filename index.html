@@ -287,9 +287,9 @@
 <script>
 /* ============================= VERSION ============================= */
 // 코드를 수정할 때마다 이 값을 올려주세요. 화면 상단/하단에 자동으로 표시됩니다.
-const APP_VERSION = 'v2.9';
+const APP_VERSION = 'v2.9.1';
 const APP_VERSION_DATE = '2026-12-23';
-const APP_VERSION_NOTE = '설정 탭 추가(지역·담당자 등록 이동), 메뉴 탭 하단 고정, 이름 선택 후 등록, 현재 작업 구분 표시';
+const APP_VERSION_NOTE = '서버 연결 주소 변경은 이름이 있는 운영자만 가능';
 
 /* ============================= THEME (다크모드 / 화이트모드) ============================= */
 function applyTheme(mode){
@@ -786,6 +786,8 @@ function renderCtxBar(j){
   bar.innerHTML = `<span class="chip ${g?'':'warn'}">🏘️ ${esc(regionLabel(g))}</span><span class="chip">👤 ${esc(role)}${nm?' · '+esc(nm):''}</span>${myZone()?`<span class="chip">📍 ${esc(myZone())}</span>`:''}${(!g && regionNames().length)?'<span style="color:var(--ink-soft)">새 항목에 지역이 붙지 않아요. 지역을 고르면 편해요.</span>':''}`;
   j.appendChild(bar);
 }
+/* 서버 연결 주소 변경: '운영자' 역할이면서 이름이 있을 때만 */
+function canChangeUrl(){ return state.profile.role==='운영자' && !!String(state.profile.name||'').trim(); }
 function renderSettings(j){
   panelHead(j,'설정','화면 설정, 지역·구역담당자 등록, 연결 정보를 한 곳에서 관리합니다.');
   const sec1 = el('div','set-sec');
@@ -818,11 +820,11 @@ function renderSettings(j){
   }
   const conn = el('div','set-sec');
   conn.innerHTML = `<div class="divider"></div><div class="form-title">🔌 연결·앱 정보</div>
-    <div class="set-row"><div><div class="k">서버 연결 주소</div><div class="d">${esc(String(API_URL||'').replace(/^(https:\/\/script\.google\.com\/macros\/s\/.{8}).*(.{6}\/exec)$/,'$1…$2'))}</div></div><button class="btn btn-ghost" id="set-url">주소 변경</button></div>
+    <div class="set-row"><div><div class="k">서버 연결 주소</div><div class="d">${esc(String(API_URL||'').replace(/^(https:\/\/script\.google\.com\/macros\/s\/.{8}).*(.{6}\/exec)$/,'$1…$2'))}${canChangeUrl()?'':'<br>🔒 주소 변경은 운영자만 할 수 있어요. (역할 "운영자"를 고르고 이름을 선택하세요.)'}</div></div>${canChangeUrl()?'<button class="btn btn-ghost" id="set-url">주소 변경</button>':''}</div>
     <div class="set-row"><div><div class="k">서버 버전</div><div class="d">${ver?('v'+esc(ver)+(Number(ver)<8?' · 업데이트 필요(Code.gs 재배포)':' · 최신')):'확인 안 됨'}</div></div><button class="btn btn-ghost" id="set-refresh">🔄 새로고침</button></div>
     <div class="set-row"><div><div class="k">앱 버전</div><div class="d">${esc(APP_VERSION)} · ${esc(APP_VERSION_DATE)}<br>${esc(APP_VERSION_NOTE)}</div></div></div>`;
   j.appendChild(conn);
-  $('#set-url').onclick = ()=>showSetupScreen(true);
+  if($('#set-url')) $('#set-url').onclick = ()=>{ if(canChangeUrl()) showSetupScreen(true); else renderJournal(); };
   $('#set-refresh').onclick = ()=>$('#refreshBtn').click();
 }
 function panelHead(j, title, desc){
